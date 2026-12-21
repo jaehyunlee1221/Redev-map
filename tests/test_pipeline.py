@@ -189,7 +189,7 @@ def test_score(tmp_path, monkeypatch):
     import json, random
     from pipeline import score
     random.seed(0)
-    cols = [c for c in score.FULL if c not in ('log_area', 'log_gj', 'k_rebuild', 'k_dosi')]
+    cols = [c for c in score.FEATS if c not in ('log_area', 'k_rebuild', 'has_relig', 'has_school')]
     rows = []
     for i in range(260):
         k = 'released' if i < 120 else 'active_c'
@@ -198,12 +198,13 @@ def test_score(tmp_path, monkeypatch):
                  s='사업시행' if i < 200 else '조합설립')
         if k == 'released': r['units_ref_per_ha'] += 1
         rows.append(r)
-    rows += [dict(rows[-1], kind='plus_c', id=900, s='기획완료', psi=-1), dict(rows[-1], kind='plus_c', id=901, s='착공', psi=7)]
+    rows += [dict(rows[-1], kind='plus_c', id=900, s='기획완료', psi=-1), dict(rows[-1], kind='plus_c', id=901, s='착공', psi=7),
+             dict(rows[-1], id=902, ty='도시정비형'), dict(rows[-1], kind='small_c', id=903, s='조합설립추진중', psi=1)]
     monkeypatch.setattr(score, 'RAW', tmp_path); monkeypatch.setattr(score, 'OUT', tmp_path)
     (tmp_path / 'zone_features.json').write_text(json.dumps(rows))
     score.main()
     z = json.loads((tmp_path / 'zscore.json').read_text())
-    assert z['meta']['n_bad'] == 120 and len(z['z']) == 61 and '900' in z['z'] and '901' not in z['z']  # 조합설립 이전 + 신통 후보(착공은 제외)
+    assert z['meta']['n_bad'] == 120 and len(z['z']) == 61 and '900' in z['z'] and not {'901', '902', '903'} & set(z['z'])  # 조합설립 이전 + 신통 후보(착공은 제외)
     v = next(iter(z['z'].values()))
     assert 1 <= v['g'] <= 5 and isinstance(v['up'], list)
 
@@ -331,3 +332,40 @@ def test_check(tmp_path):
     assert len(problems(tmp_path)) == 1 and 'pmtiles' in problems(tmp_path)[0]      # 12/6처럼 타일이 빠진 경우
     (tmp_path / 'parcels.pmtiles').write_bytes(b'0' * 1_000_001); assert problems(tmp_path) == []
     (tmp_path / 'zinvest.json').unlink(); assert problems(tmp_path)
+
+
+def test_rights_year():
+    from pipeline.rules import rights_year, mark
+    assert rights_year(dict(t='주택정비형 재개발', zd='2010-05-01')) == 2010 and rights_year(dict(t='주택정비형 재개발', zd='2025-05-01')) == 2022
+    assert rights_year(dict(c='신통기획', t='신속통합기획')) == 2022 and rights_year(dict(t='공동주택재건축', zd='2010-05-01')) is None
+    p = dict(t='공동주택재건축', si=2, ry=2022, c='신통기획'); mark(p, '11650')
+    assert 'bx' in p and '아파트' in p['pm'] and 'ry' not in p
+
+
+def test_irr_size_gj():
+    from types import SimpleNamespace as N
+    from pipeline.invest import irr, flows
+    from pipeline.value import size_adj
+    from pipeline.features import gj_at, apt_site
+    assert abs(irr([(0, -100), (2, 121)]) - 0.1) < 1e-6 and irr([(0, 5), (1, 5)]) is None
+    f = flows(40000, 20000, 58300, 135000, 11.9)
+    assert abs(sum(c for _, c in f) - (135000 - 40000 - 58300)) < 1e-6 and 0.06 < irr(f) < 0.08
+    assert size_adj(2000, 50, .2) == 3 ** .2 and size_adj(None, 50, .2) == 1
+    P = N(gh={'a': [100, 200]}, gy=[2014, 2017]); p = dict(p='a', gj=400)
+    assert gj_at(P, p, 2015) == 100 and gj_at(P, p, 2017) == 200 and gj_at(P, p, 2010) == 100
+    assert gj_at(P, p, YEAR) == 400 and 200 < gj_at(P, p, 2021) < 400
+    assert apt_site(dict(lt_apt=.46, n_parcel=41, area_ha=45)) and not apt_site(dict(lt_apt=.45, n_parcel=305, area_ha=5))
+
+
+def test_plus_stage_update(monkeypatch):
+    """서울시 통계보다 나중 날짜의 서울플랜+ 단계만, 이름이 같을 때 반영"""
+    from pipeline import redev, released
+    mk = lambda n: dict(geometry=dict(coordinates=[127.0, 37.5]), properties=dict(n=n, s='추진위', si=1, zd='2026-06-25'))
+    row = lambda n, st, dt: dict(CLASSIFY_L_NM='재건축', PROPEL_CD_NM=st, BSNS_NAME=n, PROPEL_DT=dt)
+    fs = [mk('가나다 재건축'), mk('라마바 재건축'), mk('사아자 재건축')]
+    monkeypatch.setattr(released, 'fetch', lambda s: [row('가나다 재건축', '조합설립인가', '2026-10-01'), row('라마바 재건축', '조합설립인가', '2026-01-01'),
+                                                     row('사아자 재건축', '구역지정', '2026-10-01')] if s == 'vnBsnsNmtn' else [])
+    class L:
+        def find(self, *a): return None, None
+    assert redev.plus_programs(L(), fs) == []
+    assert [f['properties']['si'] for f in fs] == [2, 1, 1] and fs[0]['properties']['s'] == '조합설립'

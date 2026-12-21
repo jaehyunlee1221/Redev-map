@@ -8,8 +8,9 @@ from shapely.geometry import shape, Point
 from shapely import STRtree
 from shapely.affinity import scale
 from .common import RAW, OUT, rd, regions
-from .metrics import pnu_of, year, num, R
+from .metrics import pnu_of, year, num, R, YEAR
 from .released import norm
+from .rules import mark
 
 FAR = {'제1종전용주거지역': 100, '제2종전용주거지역': 120, '제1종일반주거지역': 150, '제2종일반주거지역': 200, '제3종일반주거지역': 250,
        '준주거지역': 400, '중심상업지역': 1000, '일반상업지역': 800, '근린상업지역': 600, '유통상업지역': 600,
@@ -166,7 +167,11 @@ def gj_at(P, p, ref):
     h = P.gh.get(p['p'])
     if h and P.gy:
         cand = [(y, v) for y, v in zip(P.gy, h) if v]
-        if cand: return max((c for c in cand if c[0] <= ref), default=min(cand))[1]
+        if cand:
+            y1, v1 = max(cand)
+            if ref > y1 and p.get('gj'):  # 이력 마지막 해(2017) 이후 지정 → 현재 공시지가까지 매년 같은 비율로 올랐다고 보고 보간
+                return v1 * (p['gj'] / v1) ** min((ref - y1) / max(YEAR - y1, 1), 1)
+            return max((c for c in cand if c[0] <= ref), default=min(cand))[1]
     return p.get('gj') or None
 
 
@@ -190,6 +195,12 @@ def ty(s):
     return '재건축' if '재건축' in s else '도시정비형' if re.search('도시정비|도시환경', s) else '주택정비형'
 
 
+def apt_site(f):
+    """아파트 단지인지: 공동주택 부지가 절반 넘거나, 40% 넘으면서 필지가 아주 큼 (빌라촌은 ha당 필지 수십 개)"""
+    lt = f.get('lt_apt') or 0
+    return lt > 0.5 or (lt > 0.4 and f['n_parcel'] / max(f['area_ha'], 0.1) < 5)
+
+
 def zone_areas():
     """구역 이름(정규화) → 면적㎡: 서울플랜+ 정비사업 현황, 없으면 정비구역 결정고시 이력의 마지막 변경 후 면적"""
     out = {}
@@ -210,7 +221,7 @@ def main():
     polys = {f['properties']['zi']: shape(f['geometry']) for f in json.loads((OUT / 'zonepoly.geojson').read_text(encoding='utf-8'))['features']
              if 'zi' in f['properties'] and not f['properties'].get('approx')} if (OUT / 'zonepoly.geojson').exists() else {}  # 추정 원(approx)은 실제 경계 아님
     area = zone_areas()
-    rows = []
+    rows, rebuilt = [], []
     for i, z in enumerate(zs):
         pr = z['properties']
         if pr.get('c'):  # 서울플랜+에서 덧붙인 사업: 도시정비법 정비사업이 될 신통기획·정비사업만 점수용 변수 (학습엔 안 씀)
@@ -223,7 +234,9 @@ def main():
             ref = int((pr.get('pd') or '2026')[:4])
             f = features(P, circle(*z['geometry']['coordinates'], pr.get('ba') or DEFAULT_AREA), min(max(ref, 2006), 2026))
             if f:
-                t = '재건축' if '재건축' in (pr.get('t') or '') or (f.get('lt_apt') or 0) > 0.5 else (pr.get('t') or '')  # 신통은 유형이 없어 공동주택 부지가 절반 넘으면 재건축으로
+                t = pr.get('t') or ''
+                if pr['c'] == '신통기획' and '재건축' not in t and apt_site(f):  # 신통은 유형이 없음 → 아파트 단지면 재건축으로 (매물·매수 제한도 재건축 기준)
+                    t = pr['t'] = '공동주택재건축'; rebuilt.append(pr.get('n')); mark(pr, f['sgg'])
                 rows.append(dict(kind='plus_c', id=i, name=pr.get('n'), ref=ref, ty=ty(t), s=pr.get('s'), psi=pr.get('si'), c=pr['c'], **f))
             continue
         ref = int((pr.get('zd') or pr.get('cm') or pr.get('jo') or '2026')[:4])
@@ -254,6 +267,9 @@ def main():
             if not r.get('x'): continue
             f = features(P, circle(r['x'], r['y'], r.get('area') or 30000), min(max(r['ref'], 2006), 2026))
             if f: rows.append(dict(kind='done', name=r.get('n'), ref=r['ref'], zd=r.get('zd'), dd=r.get('dd'), t=r.get('kind'), ty=ty(r.get('t')), **f))
+    if rebuilt:
+        (OUT / 'zones.geojson').write_text(json.dumps(dict(type='FeatureCollection', features=zs), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+        print(f'신통기획 중 아파트 재건축으로 분류 {len(rebuilt)}곳: {rebuilt[:40]}', flush=True)
     out = RAW / 'zone_features.json'
     out.write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
     print(f'구역 변수 {len(rows)}개 (진행 {sum(r["kind"] == "active" for r in rows)} · 진행-원 {sum(r["kind"] == "active_c" for r in rows)} · 해제 {sum(r["kind"] == "released" for r in rows)} · 완료추정 {sum(r["kind"] == "done" for r in rows)})', flush=True)

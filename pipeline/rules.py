@@ -31,3 +31,18 @@ def permit(p, sgg):
     if is_apt(p) and any(str(sgg).startswith(str(x)) for x in REG['apt_permit']): return f"아파트 토지거래허가구역 (~{REG['apt_permit_until']})"
     if REG['sintong_permit'] and (p.get('c') == '신통기획' or p.get('st')): return '신통기획 대상지는 대부분 토지거래허가구역'
     return None
+
+
+def rights_year(p):
+    """권리산정기준일 근사 연도: 이 해부터 준공된 신축 빌라는 분양권이 없을 수 있음 (실제 기준일은 구역마다 고시 → 확인 필요).
+    구역지정일이 있으면 그 해, 후보지·소규모는 config 기본값. 아파트 재건축은 해당 없음"""
+    if is_apt(p): return None
+    base = REG['rights_default_year']
+    return min(int(p['zd'][:4]), base) if p.get('zd') and p.get('c') not in SMALL else base
+
+
+def mark(p, sgg):
+    """구역 속성에 bx·pm·ry를 새로 적음"""
+    for k, v in dict(bx=blocked(p, sgg), pm=permit(p, sgg), ry=rights_year(p)).items():
+        if v: p[k] = v
+        else: p.pop(k, None)

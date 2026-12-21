@@ -148,6 +148,23 @@ def main():
 LAND, RATIO, MEM, BLD = 1.3, 100, 60, 220  # 지도 기본 가정과 같게: 토지 감정 배수, 비례율 %, 조합원분양가/신축 시세 %, 건물 재조달 단가(만원/㎡)
 
 
+def irr(cf):
+    """[(연, 금액)] → 연 수익률. 부호가 안 바뀌면 None (지도 index.html irr()와 같은 계산)"""
+    if not (any(c < 0 for _, c in cf) and any(c > 0 for _, c in cf)): return None
+    f = lambda r: sum(c / (1 + r) ** t for t, c in cf)
+    lo, hi = -0.9, 3.0
+    if f(lo) <= 0 or f(hi) >= 0: return None
+    for _ in range(60):
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if f(m) > 0 else (lo, m)
+    return (lo + hi) / 2
+
+
+def flows(pr, js, share, val, yr):
+    """돈이 나가고 들어오는 시점: 매수(전세 끼면 차액) → 이주(입주 4년 전)에 전세금 반환 → 분담금 계약 10%(착공)·중도 60%·잔금 30%(입주) → 입주 때 신축 시세"""
+    return [(0, -(pr - (js or 0))), (max(yr - 4, 0), -(js or 0)), (max(yr - 3.5, 0), -share * .1), (max(yr - 1.75, 0), -share * .6), (yr, val - share * .3)]
+
+
 def calc(b, v, u=84):
     """지도(site/index.html invest())와 같은 계산 — 로그 점검용
     감정가 = 대지지분 × 공시지가 × 배수 + 건물(전용×1.25 × 단가 × 잔존율) / 권리가액 = 감정가 × 비례율
@@ -159,7 +176,7 @@ def calc(b, v, u=84):
     total = b['pr'] - right + val * MEM / 100
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,
-                gain=val - total, ann=(val / total) ** (1 / yr) - 1 if total > 0 else None, yr=yr)
+                gain=val - total, ann=irr(flows(b['pr'], b.get('js'), val * MEM / 100 - right, val, yr)), yr=yr)
 
 
 def sanity(out, zs):

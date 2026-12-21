@@ -1,20 +1,21 @@
-"""정비사업 해제위험 등급 (지도 팝업용) — LightGBM + SHAP 사유코드
-  학습: 지정 2003~2015 코호트, 건축심의~사업시행 단계(good: 이주·철거 전이라 옛 건물이 그대로 남아 있음) vs 해제(bad)
-        (관리처분 이후는 이주·멸실로 건물 수·근생 비율이 줄어 '도달 → 변수 변화' 누수가 생김 → good에서 제외) — 모든 구역 같은 방식(대표 지번 + 같은 면적의 원)
-  점수: 아직 사업시행 전(구역지정~건축심의) 진행 구역만 → 상대 5등급 + 위험을 올리고 내린 요인 (LightGBM pred_contrib = TreeSHAP)
+"""재개발·재건축 진행 가능성 등급 (지도 팝업용) — 로지스틱 회귀 + 변수별 기여 사유
+  학습: 지정 2003~2015 구역, 건축심의~사업시행 단계(good: 이주·철거 전이라 옛 건물이 남아 있음) vs 해제(bad). 모두 같은 방식(대표 지번 + 같은 면적의 원)
+  점수: 사업시행 전(구역지정~조합설립) 구역 + 신통기획 등 후보 → 유형(재개발·재건축)별 상대 5등급
+  2026-12 재검증으로 바꾼 것
+    - 성능은 구(區)를 통째로 빼고 잰 AUC로 (같은 구 이웃 구역이 학습·검증에 섞이면 0.77로 부풀려짐, 구 단위로는 0.65)
+    - 시세·공시지가 변수 제외: 학습 때와 지금 수준이 너무 달라(PSI 1.4~2.5, 76%가 학습 최댓값 초과) 등급이 의미 없어짐. 위치(도심 거리)도 빼도 성능 같음
+    - LightGBM → 로지스틱: 표본 170여 개라 단순한 쪽이 다른 구에서 더 잘 맞음
+    - 등급을 안 매기는 것: 도시정비형(구분력 없음), 소규모정비(채점 대상 절반이 학습의 '정체' 표본과 같은 구역), 관리처분 도달(구 단위 AUC 0.44)
   python -m pipeline.score  → site/data/zscore.json"""
 import json
 import numpy as np, pandas as pd
 from .common import RAW, OUT
 
-FULL = ['old_ratio', 'age_mean', 'bldg_per_ha', 'hh_per_ha', 'units_ref_per_ha', 'jiphap_ratio', 'new5_before_ref', 'small_ratio', 'dae_ratio',
-        'road_ratio', 'pub_ratio', 'far_room', 'far_now', 'z1', 'z2', 'z3', 'zcom', 'lu_heritage', 'log_area', 'log_gj',
-        'station_m', 'cityhall_km', 'gangnam_km', 'yeouido_km', 'apt_gu', 'price_gap', 'k_rebuild', 'k_dosi',
-        'lt_apt', 'lt_house', 'lt_nbhd', 'lt_comm', 'has_relig', 'has_school',
-        'feas', 'apt_dong_new', 'apt_dong_rel', 'apt_gu_rel']
-# 현재 소유정보(소유자 수·법인·국공유 비율)는 학습에서 뺌: 사업이 진행되면 조합·신탁사(법인)가 땅을 사들여 바뀜 (관리처분 구역 법인 비율 26%, 착공 50% vs 조합설립 5%)
-# → 지정 당시 건물로 추정한 소유 단위(units_ref_per_ha)를 대신 씀. 소유자 유형은 구역 분석 화면에서만 보여줌
-FIXED = ['log_area', 'station_m', 'cityhall_km', 'gangnam_km', 'yeouido_km', 'apt_gu', 'apt_gu_new', 'k_rebuild', 'k_dosi', 'seoul_ne', 'seoul_sw']
+FEATS = ['old_ratio', 'age_mean', 'bldg_per_ha', 'hh_per_ha', 'units_ref_per_ha', 'jiphap_ratio', 'new5_before_ref', 'small_ratio', 'dae_ratio',
+         'road_ratio', 'pub_ratio', 'far_room', 'far_now', 'z1', 'z2', 'z3', 'zcom', 'lu_heritage', 'log_area', 'station_m', 'k_rebuild',
+         'lt_apt', 'lt_house', 'lt_nbhd', 'lt_comm', 'has_relig', 'has_school']
+# 현재 소유정보(소유자 수·법인·국공유 비율)는 뺌: 사업이 진행되면 조합·신탁사(법인)가 땅을 사들여 바뀜 → 지정 당시 건물로 추정한 소유 단위(units_ref_per_ha)
+TYPES = ('주택정비형', '재건축')
 STAGE = {'구역지정': 0, '추진위': 1, '조합설립': 2, '건축심의': 3, '사업시행': 4, '관리처분': 5, '이주': 6, '착공': 7, '준공': 8}
 pct = lambda v: f'{v:.0%}'
 LABEL = {  # 변수 → (이름, 값 표시)
@@ -38,10 +39,6 @@ LABEL = {  # 변수 → (이름, 값 표시)
     'apt_dong_rel': ('동 신축 시세 (그해 서울 중간=100)', lambda v: f'{v * 100:.0f}'), 'apt_gu_rel': ('구 신축 시세 (그해 서울 중간=100)', lambda v: f'{v * 100:.0f}'),
     'k_rebuild': ('사업 유형', lambda v: '재건축' if v else '재개발'), 'k_dosi': ('도시정비형', lambda v: '예' if v else '아니오'),
 }
-PARAMS = dict(n_estimators=300, learning_rate=0.03, num_leaves=7, max_depth=3, min_child_samples=15, subsample=0.8, subsample_freq=1,
-              colsample_bytree=0.7, reg_lambda=1.0, random_state=0, verbose=-1)
-
-
 def load(path):
     d = pd.DataFrame(json.load(open(path, encoding='utf-8')))
     d['log_area'] = np.log(d['area_ha'].clip(lower=0.1))
@@ -71,82 +68,72 @@ def samples(d):
     return coh, bad, act, done
 
 
-def fit_score(tr, cols, a):
-    """LightGBM 학습 → (CV AUC 평균·표준편차, 대상 구역별 {g 1~5, p 위험 순위, up/dn SHAP 사유}, 평균 영향)"""
-    from lightgbm import LGBMClassifier
-    from sklearn.model_selection import RepeatedStratifiedKFold, cross_val_score
-    cols = usable(tr, cols)
-    X, y = tr[cols].astype(float), tr.y.values.astype(int)
-    cv = cross_val_score(LGBMClassifier(**PARAMS), X, y, cv=RepeatedStratifiedKFold(n_splits=5, n_repeats=5, random_state=0), scoring='roc_auc')
-    m = LGBMClassifier(**PARAMS).fit(X, y)
-    Xa = a[cols].astype(float)
-    risk = pd.Series(m.predict_proba(Xa)[:, 1], index=a.index)
-    sh = m.predict(Xa, pred_contrib=True)[:, :-1]  # TreeSHAP (log-odds 기여, 마지막 열은 기준값)
-    pr = risk.rank(pct=True)
-    out = {}
-    for (k, r), s in zip(a.iterrows(), sh):
-        o = np.argsort(-s)
-        why = lambda idx: [f'{LABEL[cols[j]][0]} {LABEL[cols[j]][1](r[cols[j]])}' for j in idx if not pd.isna(r[cols[j]])][:3]
-        out[str(int(r.id))] = dict(g=min(int(pr[k] * 5) + 1, 5), p=round(float(pr[k]), 3),
-                                   up=why([j for j in o if s[j] > 0.05]), dn=why([j for j in o[::-1] if s[j] < -0.05]))
-    imp = pd.Series(np.abs(m.predict(X, pred_contrib=True)[:, :-1]).mean(0), index=cols).sort_values(ascending=False)
-    return dict(auc=round(float(cv.mean()), 3), auc_sd=round(float(cv.std()), 3), n_bad=int(y.sum()), n_good=int((1 - y).sum())), out, imp
+def fit(X, y):
+    """학습 분포 1~99%로 값을 자르고(학습 범위 밖으로 늘어나지 않게) 표준화 → 로지스틱. → (예측 함수, 기여도 함수) — 둘 다 log-odds"""
+    from sklearn.linear_model import LogisticRegression
+    med, lo, hi = X.median(), X.quantile(.01), X.quantile(.99)
+    prep = lambda d: d.fillna(med).clip(lo, hi, axis=1)
+    mu, sd = prep(X).mean(), prep(X).std().replace(0, 1)
+    m = LogisticRegression(C=0.1, max_iter=3000).fit(((prep(X) - mu) / sd).values, y)
+    contrib = lambda d: (prep(d) - mu) / sd * m.coef_[0]
+    return lambda d: contrib(d).sum(axis=1) + m.intercept_[0], contrib
 
 
-# 관리처분 모델용: 철거·조합(법인) 매입에 영향받지 않는 변수만 (위치·시세·용도지역·지정 당시 땅값·면적)
-ROB = ['log_area', 'station_m', 'cityhall_km', 'gangnam_km', 'yeouido_km', 'apt_gu', 'apt_gu_rel', 'apt_dong_rel', 'k_rebuild', 'k_dosi',
-       'z1', 'z2', 'z3', 'zcom', 'lu_heritage', 'log_gj', 'feas', 'far_allow', 'road_ratio', 'seoul_ne', 'seoul_sw']
-LABEL.update(far_allow=('허용 용적률(용도지역)', lambda v: f'{v:.0f}%'), seoul_ne=('동북권', lambda v: '예' if v else '아니오'),
-             seoul_sw=('서남권', lambda v: '예' if v else '아니오'))
+def cv_auc(tr, cols, repeats=5):
+    """구를 통째로 뺀 5-fold × repeats → (AUC 평균, 표준편차, 유형별 AUC). 구가 5개 미만이면 일반 층화 CV"""
+    from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+    from sklearn.metrics import roc_auc_score
+    X, y, g = tr[cols].astype(float), tr.y.values.astype(int), tr['sgg'].astype(str) if 'sgg' in tr else pd.Series('', index=tr.index)
+    grp, res, by = g.nunique() >= 5, [], {t: [] for t in TYPES}
+    for s in range(repeats):
+        p = np.zeros(len(y))
+        sp = StratifiedGroupKFold(5, shuffle=True, random_state=s).split(X, y, g) if grp else StratifiedKFold(5, shuffle=True, random_state=s).split(X, y)
+        for a, b in sp: p[b] = fit(X.iloc[a], y[a])[0](X.iloc[b])
+        res.append(roc_auc_score(y, p))
+        for t in TYPES:
+            k = (tr.ty == t).values
+            if min(y[k].sum(), (1 - y[k]).sum()) >= 10: by[t].append(roc_auc_score(y[k], p[k]))
+    return round(float(np.mean(res)), 3), round(float(np.std(res)), 3), {t: round(float(np.mean(v)), 2) for t, v in by.items() if v}
+
+
+def psi(a, b):
+    """학습(a) 5분위 기준 점수 대상(b)의 분포 변화"""
+    a, b = a.dropna(), b.dropna()
+    q = np.unique(np.quantile(a, np.linspace(0, 1, 6)))
+    if len(q) < 3 or not len(b): return 0.0
+    q[0], q[-1] = -np.inf, np.inf
+    e, n = np.histogram(a, q)[0] / len(a) + 1e-3, np.histogram(b, q)[0] / len(b) + 1e-3
+    return round(float(((n - e) * np.log(n / e)).sum()), 2)
 
 
 def main():
     d = load(RAW / 'zone_features.json')
     _, bad, act, _ = samples(d)
-    a = d[d.kind.isin(['active_c', 'plus_c']) & (d.si.fillna(-1) <= 2)].copy()  # 아직 사업시행 전(구역지정~조합설립) + 신통기획 등 지정 전 후보
-    a = a.drop_duplicates('id', keep='first')
-    # 1) 사업시행 단계 도달(철거 전) vs 해제
     tr = pd.concat([bad, act[act.si.between(3, 4)].assign(y=0)])
-    if tr.y.sum() < 30 or (1 - tr.y).sum() < 20: return print(f'표본 부족 → 등급 생략', flush=True)
-    m1, out, imp = fit_score(tr, FULL, a)
-    # 2) 관리처분까지: 실패 = 해제 + 사업시행인가 후 5년 넘게 관리처분 못 감, 성공 = 사업시행 후 5년 안에 관리처분
-    h = act.copy()
-    for c in ('sa', 'gc'): h[c + '_y'] = pd.to_numeric(h[c].astype(str).str[:4], errors='coerce') if c in h else np.nan
-    h = h[h.sa_y.notna()]
-    stall, fast = h[h.gc_y.isna() & (h.sa_y <= 2021)], h[h.gc_y.notna() & (h.gc_y - h.sa_y <= 5)]
-    m2, out2, imp2 = fit_score(pd.concat([bad, stall.assign(y=1), fast.assign(y=0)]), ROB, a) if len(fast) >= 20 else (None, {}, None)
-    for k, v in out2.items():
-        if k in out: out[k].update(g2=v['g'], p2=v['p'], up2=v['up'], dn2=v['dn'])
-    # 3) 소규모정비(가로주택·소규모재건축 등): 해제 기록이 거의 없어 '정체'를 실패로
-    #    실패 = 조합설립(인가) 추진 단계에서 2022년 이전부터 멈춤(3년+), 또는 조합설립인가 후 2021년 이전부터 멈춤(5년+)
-    #    성공 = 건축심의·사업시행인가 도달 (철거 전이라 건물 변수 그대로)
-    sm = d[d.kind == 'small_c'].copy()
-    out3, m3 = {}, None
-    if len(sm):
-        sy = pd.to_numeric(sm['pd'].astype(str).str[:4], errors='coerce')
-        early = sm.s.astype(str).str.contains('추진|주민합의체')
-        stall3 = sm[(early & (sy <= 2022)) | ((sm.s == '조합설립인가') & (sy <= 2021))]
-        good3 = sm[sm.si.between(3, 4)]
-        tgt = sm[sm.si <= 2].drop_duplicates('id')
-        if len(stall3) >= 30 and len(good3) >= 20:
-            m3, out3, imp3 = fit_score(pd.concat([stall3.assign(y=1), good3.assign(y=0)]), FULL, tgt)
-            m3 = dict(target='건축심의·사업시행 도달 vs 조합설립 단계 3년+ 정체 (서울플랜+ 소규모정비)', n_scored=len(out3), **m3)
-            print(f"소규모정비 등급 {len(out3)}곳 · 정체 {m3['n_bad']} vs 도달 {m3['n_good']} · CV AUC {m3['auc']} ± {m3['auc_sd']}", flush=True)
-            print('  SHAP 평균 영향 상위:', ', '.join(f'{LABEL[k][0]} {v:.2f}' for k, v in imp3.head(8).items()), flush=True)
-    meta = dict(model='LightGBM', target='사업시행 단계 도달 vs 해제 (지정 2003~2015)', n_scored=len(out), **m1)
-    if m3: meta['m3'] = m3
-    if m2: meta['m2'] = dict(target='5년 안에 관리처분 vs 해제·사업시행 후 5년+ 정체 (위치·시세·용도지역·지정 당시 땅값만)', n_stall=len(stall), **m2)
+    tr = tr[tr.ty.isin(TYPES)].reset_index(drop=True)
+    a = d[d.kind.isin(['active_c', 'plus_c']) & (d.si.fillna(-1) <= 2) & d.ty.isin(TYPES)].drop_duplicates('id', keep='first')
+    if tr.y.sum() < 30 or (1 - tr.y).sum() < 20: return print('표본 부족 → 등급 생략', flush=True)
+    cols = usable(tr, FEATS)
+    auc, sd, by = cv_auc(tr, cols)
+    score, contrib = fit(tr[cols].astype(float), tr.y.values.astype(int))
+    Xa = a[cols].astype(float)
+    rank = score(Xa).groupby(a.ty).rank(pct=True)  # 재개발은 재개발끼리, 재건축은 재건축끼리 (섞으면 재건축이 상위를 다 차지)
+    c = contrib(Xa)
+    c = c - c.groupby(a.ty).transform('mean')  # 상대 등급이므로 사유도 '같은 유형 초기 구역 평균과 비교해' 무엇이 등급을 올리고 내렸는지
+    out = {}
+    for k, r in a.iterrows():
+        s = c.loc[k].where(r[cols].notna()).dropna().sort_values()
+        why = lambda v: [f'{LABEL[j][0]} {LABEL[j][1](r[j])}' for j in v.index][:3]
+        out[str(int(r.id))] = dict(g=min(int(rank[k] * 5) + 1, 5), p=round(float(rank[k]), 3), up=why(s[s > 0.05][::-1]), dn=why(s[s < -0.05]))
+    meta = dict(model='로지스틱 회귀', target='사업시행 단계 도달 vs 해제 (지정 2003~2015)', n_scored=len(out), auc=auc, auc_sd=sd, auc_ty=by, n_ty={t: int((a.ty == t).sum()) for t in TYPES},
+                n_bad=int(tr.y.sum()), n_good=int((1 - tr.y).sum()))
     own = {str(int(r.id)): [int(r.owners or 0), int(r.owners_hi or 0)] for r in d[d.kind == 'active'].itertuples() if r.owners}  # 경계 안 추정 토지등소유자 (팝업: 분양분과 비교)
-    (OUT / 'zscore.json').write_text(json.dumps(dict(meta=meta, z=out, zs=out3, own=own), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    print(f"해제위험 등급 {len(out)}개 구역 · 학습 해제 {m1['n_bad']} vs 사업시행 도달 {m1['n_good']} · CV AUC {m1['auc']} ± {m1['auc_sd']}", flush=True)
-    print('  SHAP 평균 영향 상위:', ', '.join(f'{LABEL[k][0]} {v:.2f}' for k, v in imp.head(8).items()), flush=True)
-    if m2:
-        print(f"관리처분 등급 · 실패 {m2['n_bad']}(정체 {len(stall)}) vs 5년 내 관리처분 {m2['n_good']} · CV AUC {m2['auc']} ± {m2['auc_sd']}", flush=True)
-        print('  SHAP 평균 영향 상위:', ', '.join(f'{LABEL[k][0]} {v:.2f}' for k, v in imp2.head(8).items()), flush=True)
-    zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features'] if (OUT / 'zones.geojson').exists() else []
-    miss = [f['properties'].get('n') for i, f in enumerate(zs) if f['properties'].get('si', 9) <= 2 and str(i) not in out
-            and f['properties'].get('c') in (None, '신통기획', '정비사업')]
-    if miss: print(f'  등급 못 매긴 초기 구역 {len(miss)}곳 (주소로 필지를 못 찾음 등): {miss[:15]}', flush=True)
+    (OUT / 'zscore.json').write_text(json.dumps(dict(meta=meta, z=out, own=own), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    print(f"진행 가능성 등급 {len(out)}개 구역 · 학습 해제 {meta['n_bad']} vs 사업시행 도달 {meta['n_good']} · 구 단위 CV AUC {auc} ± {sd} · 유형별 {by}", flush=True)
+    imp = contrib(tr[cols].astype(float)).abs().mean().sort_values(ascending=False)
+    print('  평균 영향 상위:', ', '.join(f'{LABEL[k][0]} {v:.2f}' for k, v in imp.head(8).items()), flush=True)
+    ps = {k: psi(tr[k].astype(float), a[k].astype(float)) for k in cols}
+    print('  PSI 0.25 넘는 변수 (학습 → 점수 대상):', {LABEL[k][0]: v for k, v in sorted(ps.items(), key=lambda t: -t[1]) if v > 0.25}, flush=True)
 
 
 if __name__ == '__main__':

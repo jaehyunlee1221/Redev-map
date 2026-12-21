@@ -63,7 +63,13 @@ def size_beta(cs):
         xs += [a - mx for a, _ in v]; ys += [b - my for _, b in v]
     if len(xs) < 20: return 0.0, len(xs)
     b = sum(x * y for x, y in zip(xs, ys)) / sum(x * x for x in xs)
+    print(f'단지 규모 탄력성 추정값 {b:.3f} (0~0.2로 제한해 사용)', flush=True)
     return min(max(b, 0.0), 0.2), len(xs)
+
+
+def size_adj(zh, hh, beta):
+    """단지 규모 보정 배율 (구역 계획 세대 vs 비교 단지). 세대수 차이는 3배까지만 반영 → β 0.2에서 최대 ±25% 정도"""
+    return min(max(zh / hh, 1 / 3), 3) ** beta if zh and hh and beta else 1.0
 
 
 def main():
@@ -80,7 +86,10 @@ def main():
         near = sorted(((math.hypot((c['x'] - x) * kx, (c['y'] - y) * ky), c) for c in cs), key=lambda t: t[0])
         near = [(d, c) for d, c in near if d <= 2000]
         if not near: continue
-        adj = lambda c: (zh / c['hh']) ** beta if zh and c['hh'] and beta else 1.0  # 단지 규모 보정 (구역 계획 세대 vs 비교 단지)
+        if zh and zh >= 300:  # 큰 구역은 100세대 넘는 단지끼리 비교 (나홀로 아파트에 규모 보정을 크게 곱하지 않게). 3곳이 안 되면 그대로
+            big = [(d, c) for d, c in near if (c['hh'] or 0) >= 100]
+            if len(big) >= 3: near = big
+        adj = lambda c: size_adj(zh, c['hh'], beta)
         wavg = lambda L, f: sum(f(c) / max(d, 200) for d, c in L) / sum(1 / max(d, 200) for d, _ in L)  # 200m 안은 같은 가중
         top = near[:5]
         ppm0 = wavg(top, lambda c: c['ppm'])

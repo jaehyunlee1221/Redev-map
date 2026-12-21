@@ -2,7 +2,7 @@
   서울: 열린데이터광장 '서울특별시 도시정비사업 통계'(OA-22856, API TbSeoulRedevStatus, 분기 갱신). 키 SEOUL_API_KEY (없으면 sample=5건)
   위치: 대표 지번(JIBUN_ADDR) → 우리가 받은 필지(PNU)의 대표점. 아직 수집 안 된 구는 건너뜀 → 구를 받을 때마다 늘어남
   python -m pipeline.redev"""
-import os, re, json, sys
+import os, re, json, sys, datetime
 import requests
 from shapely.geometry import shape, mapping, Point
 from shapely.ops import unary_union
@@ -201,7 +201,8 @@ def plus_programs(loc, feats):
     from .released import fetch, norm
     names = {norm(f['properties']['n']): i for i, f in enumerate(feats)}
     tree = STRtree([Point(f['geometry']['coordinates']) for f in feats]) if feats else None
-    out, att = [], 0
+    out, att, moved = [], 0, []
+    last = max((v for f in feats for k, v in f['properties'].items() if k in DATES and v <= str(datetime.date.today())), default='9999')  # 서울시 통계가 담고 있는 마지막 날짜 (분기 갱신)
     for sv in PLUS:
         for r in fetch(sv):
             cl, st, nm = (r.get('CLASSIFY_L_NM') or '').strip(), (r.get('PROPEL_CD_NM') or '').strip(), (r.get('BSNS_NAME') or '').strip()
@@ -219,6 +220,10 @@ def plus_programs(loc, feats):
                     if Point(xy).distance(Point(feats[j]['geometry']['coordinates'])) < 5e-5: i = j  # 같은 대표 지번일 때만 (옆 구역과 섞이지 않게)
                 if i is not None:
                     p = feats[i]['properties']; att += 1
+                    si2 = plus_si(st)  # 통계 이후에 단계가 올라간 구역: 이름이 같을 때만 서울플랜+ 단계로
+                    if norm(nm) in names and dt > last and p['si'] < si2 < len(STAGES):
+                        moved.append(f"{p['n']} {p['s']}→{STAGES[si2]} {dt}")
+                        p.update(s=STAGES[si2], si=si2, pd=dt)
                     if c == '신통기획': p['st'] = f'{st} {dt[:7]}'.strip()
                     for k, v in info.items(): p.setdefault(k, v)
                     continue
@@ -227,6 +232,7 @@ def plus_programs(loc, feats):
                      a=(r.get('BSNS_ADDR') or '').strip(), loc=how, ba=round(r.get('BSNS_AREA') or 0) or None, sbw=(r.get('SBW_STT') or '').strip() or None, **info)
             out.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties={k: v for k, v in p.items() if v not in (None, '')}))
     from collections import Counter
+    print(f'서울시 통계 마지막 날짜 {last} → 이후 서울플랜+에서 단계 갱신 {len(moved)}곳: {moved[:30]}', flush=True)
     print(f'서울플랜+ 사업 {len(out)}개 추가 · 기존 정비구역에 정보 덧붙임 {att}개 · 유형 {dict(Counter(f["properties"]["c"] for f in out))}', flush=True)
     return out
 
@@ -290,11 +296,11 @@ def main():
                           properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1}))
         napx += 1
     print(f'  경계 없는 사업 {napx}곳은 면적 기준 추정 원으로 표시', flush=True)
-    from .rules import blocked, permit
+    from .rules import mark
     sg = {g: c[:5] for (g, _), c in loc.dong.items()}
     for f in feats:  # 매수 제한·토지거래허가 표시 (지도 팝업·투자 추천)
         pr = f['properties']; s = sg.get(pr.get('gu'), '11')  # 정비사업 출처가 모두 서울시라 구를 모르면 서울로
-        pr.update({k: v for k, v in dict(bx=blocked(pr, s), pm=permit(pr, s)).items() if v})
+        mark(pr, s)
     print(f"매수 제한 {sum('bx' in f['properties'] for f in feats)}곳 · 토지거래허가 {sum('pm' in f['properties'] for f in feats)}곳 / {len(feats)}", flush=True)
     (OUT / 'zonepoly.geojson').write_text(json.dumps(dict(type='FeatureCollection', features=polys), ensure_ascii=False,
                                                       separators=(',', ':')), encoding='utf-8')
