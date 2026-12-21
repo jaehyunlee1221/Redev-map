@@ -1,0 +1,33 @@
+"""매수 제한 판정 (config.yaml regulation) → 구역 속성 bx(매수 제한 사유) / pm(실거주 의무로 전세 끼고 매수가 어려운 사유)
+  - 조합원 지위 양도 제한 (투기과열지구): 재건축은 조합설립인가, 재개발은 관리처분인가, 가로주택·소규모재건축·소규모재개발은 조합설립인가 이후
+    → 그 뒤에 산 사람은 원칙적으로 현금청산 (도시정비법 39조 2항, 소규모주택정비법 24조). 매도인 10년 보유·5년 거주 등 예외는 물건마다 확인
+  - 토지거래허가구역: 아파트(국토부 지정), 신통기획 후보지(서울시 지정)
+  규제가 바뀌면 config.yaml만 고치면 됨"""
+from .common import CFG
+
+REG = CFG['regulation']
+SMALL_UNION = ('가로주택', '소규모재건축', '소규모재개발')          # 조합설립인가부터 제한
+SMALL = SMALL_UNION + ('자율주택',)
+
+
+def is_apt(p):
+    """아파트 재건축인지 (단독주택재건축·소규모는 빌라 매물로 봄)"""
+    t = p.get('t') or ''
+    return '재건축' in t and p.get('c') not in SMALL and '단독' not in t
+
+
+def blocked(p, sgg):
+    """조합원 지위를 넘겨받을 수 없는 단계면 사유, 아니면 None. si: 2=조합설립 … 5=관리처분"""
+    if not any(str(sgg).startswith(str(x)) for x in REG['overheated']): return None
+    si, c, t = p.get('si', -1), p.get('c'), p.get('t') or ''
+    if c in SMALL_UNION: return f'{c} 조합설립인가 이후' if si >= 2 else None
+    if c in SMALL or c in ('모아타운', '역세권활성화', '역세권장기전세', '역세권안심주택'): return None
+    if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else None
+    return '재개발 관리처분인가 이후' if si >= 5 else None
+
+
+def permit(p, sgg):
+    """토지거래허가 → 실거주 의무로 전세를 끼고 사기 어려우면 사유"""
+    if is_apt(p) and any(str(sgg).startswith(str(x)) for x in REG['apt_permit']): return f"아파트 토지거래허가구역 (~{REG['apt_permit_until']})"
+    if REG['sintong_permit'] and (p.get('c') == '신통기획' or p.get('st')): return '신통기획 대상지는 대부분 토지거래허가구역'
+    return None

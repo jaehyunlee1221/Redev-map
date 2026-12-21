@@ -287,3 +287,47 @@ def test_invest_latest_same_size(tmp_path, monkeypatch):
     z = json.loads((tmp_path / 'zinvest.json').read_text())['z']['0']
     assert z['pr'] == 35000 and z['ex'] == 60 and z['la'] == 30 and z['js'] == 25000 and z['gj'] == 3000000
     assert z['t'][1][2] == 30000 and z['t'][1][8] == 20000 and z['t'][1][10] == 1
+
+
+def test_rules():
+    from pipeline.rules import blocked, permit
+    z = lambda t='', si=0, **k: dict(t=t, si=si, **k)
+    assert blocked(z('공동주택재건축', 2), '11650') and not blocked(z('공동주택재건축', 1), '11650')
+    assert blocked(z('단독주택재건축', 2), '11650')
+    assert blocked(z('주택정비형 재개발', 5), '11200') and not blocked(z('주택정비형 재개발', 4), '11200')
+    assert blocked(z('가로주택정비사업', 2, c='가로주택'), '11440') and not blocked(z('가로주택정비사업', 1, c='가로주택'), '11440')
+    assert not blocked(z('자율주택정비사업', 4, c='자율주택'), '11440') and not blocked(z('모아타운', 5, c='모아타운'), '11440')
+    assert not blocked(z('공동주택재건축', 2), '26110')           # 투기과열지구 밖
+    assert permit(z('공동주택재건축'), '11650') and permit(z('신속통합기획', -1, c='신통기획'), '11650') and permit(z('주택정비형 재개발', st='후보지'), '11650')
+    assert not permit(z('주택정비형 재개발'), '11650') and not permit(z('단독주택재건축'), '11650')
+
+
+def test_market_collect(tmp_path, monkeypatch):
+    """모든 구의 최근 달부터, 받은 달은 건너뛰고, 한도 오류면 멈춤"""
+    import time
+    from pipeline import market
+    monkeypatch.setattr(market, 'RAW', tmp_path); monkeypatch.setattr(market, 'regions', lambda a: ['1', '2']); monkeypatch.setattr(market, 'WORKERS', 1)
+    ms, calls = list(market.months((2020, 1))), []
+    monkeypatch.setattr(market, 'rtms', lambda g, ym, *a: calls.append((g, ym)) or [])
+    far = time.time() + 99
+    assert market.collect('rtms', '', (), (2020, 1), 4, far)[0] == 4
+    assert calls == [(g, ym) for ym in (ms[-1], ms[-2]) for g in '12']
+    calls.clear(); market.collect('rtms', '', (), (2020, 1), 6, far)
+    assert calls[4:] == [('1', ms[-3]), ('2', ms[-3])]            # 최근 두 달만 다시, 그다음 이어받기
+    assert market.collect('rtms', '', (), (2020, 1), 9999, far)[1] == 0
+    assert market.collect('x', '', (), (2020, 1), 99, time.time() - 1)[0] == 0
+    def lim(*a): calls.append(a); raise RuntimeError('LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS')
+    monkeypatch.setattr(market, 'rtms', lim); calls.clear()
+    market.collect('y', '', (), (2020, 1), 99, far); assert len(calls) == 1
+
+
+def test_check(tmp_path):
+    from pipeline.check import problems
+    w = lambda n, d: (tmp_path / n).write_text(json.dumps(d))
+    w('dongs.geojson', dict(features=[dict(properties=dict(nb=0 if i == 0 else 5)) for i in range(20)]))
+    for n in ('zones', 'zonepoly'): w(f'{n}.geojson', dict(features=[0] * 600))
+    for n in ('zvalue', 'zinvest', 'zscore'): w(f'{n}.json', dict(z={str(i): 0 for i in range(600)}))
+    w('version.json', dict(v='1'))
+    assert len(problems(tmp_path)) == 1 and 'pmtiles' in problems(tmp_path)[0]      # 12/6처럼 타일이 빠진 경우
+    (tmp_path / 'parcels.pmtiles').write_bytes(b'0' * 1_000_001); assert problems(tmp_path) == []
+    (tmp_path / 'zinvest.json').unlink(); assert problems(tmp_path)

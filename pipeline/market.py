@@ -1,8 +1,9 @@
 """모델 변수용 시장·입지 데이터 (GitHub에서 수집, data/raw 캐시)
   - 아파트 매매 실거래 (국토부 RTMS, DATA_GO_KR_KEY에 '아파트 매매 실거래가 상세 자료' 활용신청 필요): 구·월별
   - 지하철역 위치 (서울 열린데이터광장 subwayStationMaster, SEOUL_API_KEY)
-  python -m pipeline.market [최대호출수]"""
-import os, sys, re, json, time, statistics
+  python -m pipeline.market [API별 최대 호출수] [최대 분]"""
+import os, sys, re, json, time, statistics, threading
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from datetime import date
 import requests
@@ -11,6 +12,7 @@ from .common import RAW, regions
 RT = 'https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev'
 ST = 'http://openapi.seoul.go.kr:8088/{key}/json/subwayStationMaster/{a}/{b}/'
 DK, SK = os.environ.get('DATA_GO_KR_KEY', ''), os.environ.get('SEOUL_API_KEY', '')
+WORKERS = 4  # 동시 요청 수
 FIELDS = ('aptNm', 'buildYear', 'dealAmount', 'dealYear', 'dealMonth', 'dealDay', 'excluUseAr', 'umdNm', 'jibun', 'cdealType', 'floor')
 # 투자 계산용 추가 실거래 (같은 DATA_GO_KR_KEY, 각각 data.go.kr 활용신청 필요) — 이름: (경로, 필드, 시작 연월)
 EXTRA = {'rh': ('RTMSDataSvcRHTrade/getRTMSDataSvcRHTrade',  # 연립·다세대 매매 (대지권 면적 landAr 포함)
@@ -49,24 +51,46 @@ def rtms(sgg, ym, url=RT, fields=FIELDS):
         page += 1
 
 
-def fetch_rtms(cap):
-    """이미 받은 달은 건너뜀 (이번 달·지난달은 신고 기한 때문에 다시 받음). cap: 이번 실행 최대 호출 수"""
+def order(ms):
+    """받는 순서: 최근 24개월(시세·투자 계산에 바로 쓰임) 먼저, 그다음 오래된 달부터. 모든 구를 같은 달씩 돌아 특정 구만 비지 않게"""
+    return ms[-24:][::-1] + ms[:-24]
+
+
+def collect(name, url, fields, start, cap, until):
+    """RAW/{name}/{구}/{연월}.json. 이미 받은 달은 건너뜀 (최근 두 달은 신고 기한 때문에 다시 받음). cap=최대 호출 수, until=멈출 시각
+    → (이번에 받은 달 수, 아직 남은 달 수)"""
+    ms, sggs = list(months(start)), regions('seeded')
+    recent, base = set(ms[-2:]), RAW / name
+    todo = [(g, ym) for ym in order(ms) for g in sggs if ym in recent or not (base / g / f'{ym}.json').exists()]
+    lock, st = threading.Lock(), dict(ok=0, err=0, stop=None)
+
+    def one(job):
+        g, ym = job
+        if st['stop']: return
+        if time.time() > until: st['stop'] = '시간 한도'; return
+        try: rows = rtms(g, ym, url, fields)
+        except Exception as e:
+            with lock:
+                st['err'] += 1  # 실패한 달은 다음 실행 때 다시
+                if any(k in str(e) for k in ('LIMIT', 'SERVICE_KEY', 'ACCESS_DENIED', '등록되지')) or st['err'] >= 8: st['stop'] = str(e)[:200]
+            return
+        p = base / g / f'{ym}.json'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix('.tmp'); tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8'); tmp.replace(p)
+        with lock: st['ok'] += 1; st['err'] = 0
+
+    with ThreadPoolExecutor(WORKERS) as ex: list(ex.map(one, todo[:cap]))
+    left = sum(1 for g in sggs for ym in ms if not (base / g / f'{ym}.json').exists())
+    print(f"{name}: {st['ok']}개월분 받음 · 남은 과거분 {left}" + (f" · 중단: {st['stop']}" if st['stop'] else ''), flush=True)
+    return st['ok'], left
+
+
+def fetch_all(cap, minutes):
+    """아파트 매매 → 추가 실거래. API별 최대 cap회, 전체 minutes분 안에서 (못 받은 건 다음 실행에 이어받음)"""
     if not DK: return print('DATA_GO_KR_KEY 없음 → 실거래 건너뜀', flush=True)
-    recent, n, err = set(list(months())[-2:]), 0, 0
-    for sgg in regions('seeded'):
-        for ym in months():
-            p = RAW / 'rtms' / sgg / f'{ym}.json'
-            if p.exists() and ym not in recent: continue
-            if n >= cap: return print(f'실거래: 이번 실행 한도 {cap}회 도달 → 다음 실행에 이어받음', flush=True)
-            n += 1
-            try: rows = rtms(sgg, ym); err = 0
-            except Exception as e:
-                err += 1; print(f'실거래 실패 {sgg} {ym}: {e}', flush=True)  # 실패한 달은 다음 실행 때 다시
-                if err >= 8 or any(k in str(e) for k in ('LIMIT', 'SERVICE_KEY', 'ACCESS_DENIED', '등록되지')): return print(f'실거래 중단: {e}', flush=True)
-                continue
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
-        print(f'실거래 {sgg} 완료 (누적 호출 {n})', flush=True)
+    until = time.time() + minutes * 60
+    collect('rtms', RT, FIELDS, (2006, 1), cap, until - minutes * 30)  # 과거분이 많을 때 전월세 몫의 시간을 남김
+    for nm, (path, fields, start) in EXTRA.items(): collect(nm, f'https://apis.data.go.kr/1613000/{path}', fields, start, cap, until)
 
 
 def fetch_stations():
@@ -103,33 +127,9 @@ def summary():
     print(f'실거래 요약 {len(out)}개 (구·동·연도)', flush=True)
 
 
-def fetch_extra(cap):
-    """EXTRA 실거래: 활용승인 안 된 API는 첫 호출에서 건너뜀. RAW/{이름}/{구}/{연월}.json"""
-    if not DK: return
-    recent, n = set(list(months())[-2:]), 0
-    for nm, (path, fields, start) in EXTRA.items():
-        url, err, ok = f'https://apis.data.go.kr/1613000/{path}', 0, True
-        for sgg in regions('seeded'):
-            for ym in months(start):
-                p = RAW / nm / sgg / f'{ym}.json'
-                if p.exists() and ym not in recent: continue
-                if n >= cap: return print(f'추가 실거래: 이번 실행 한도 {cap}회 → 다음 실행에 이어받음', flush=True)
-                n += 1
-                try: rows = rtms(sgg, ym, url, fields); err = 0
-                except Exception as e:
-                    err += 1
-                    if any(k in str(e) for k in ('SERVICE_KEY', '등록되지', 'ACCESS_DENIED')): print(f'{nm}: 활용승인 안 됨 → 건너뜀 ({e})', flush=True); ok = False; break
-                    if err >= 8 or 'LIMIT' in str(e): return print(f'추가 실거래 중단: {e}', flush=True)
-                    continue
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
-            if not ok: break
-        print(f'추가 실거래 {nm}: 누적 호출 {n}', flush=True)
-
-
 if __name__ == '__main__':
     try: fetch_stations()
     except Exception as e: print('역 위치 실패:', e, flush=True)
-    fetch_rtms(int(sys.argv[1]) if len(sys.argv) > 1 else 3000)
+    arg = [int(x) for x in sys.argv[1:]]
+    fetch_all(arg[0] if arg else 3000, arg[1] if len(arg) > 1 else 120)
     if (RAW / 'rtms').exists(): summary()
-    fetch_extra(int(sys.argv[2]) if len(sys.argv) > 2 else 3000)

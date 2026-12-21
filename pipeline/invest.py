@@ -11,12 +11,12 @@ from datetime import date
 from shapely.geometry import shape, Point
 from .common import RAW, OUT
 from .redev import Locator, DATES
+from .rules import SMALL, is_apt
 
 ORDER = ['zd', 'cm', 'jo', 'sa', 'gc', 'ij', 'cs']  # 구역지정 → 추진위 → 조합 → 사업시행 → 관리처분 → 이주 → 착공
 STAGE_KEY = {0: 'zd', 1: 'cm', 2: 'jo', 3: 'jo', 4: 'sa', 5: 'gc', 6: 'ij', 7: 'cs'}  # 지도 단계(si) → 마지막으로 지난 날짜
 BUILD_Y, PRE_Y = 3.5, 2.5  # 착공→입주, 후보(신통 등)→구역지정
 SMALL_Y = {-1: 6.0, 0: 5.5, 1: 5.0, 2: 4.0, 3: 3.5, 4: 3.0, 7: 2.0}  # 가로주택 등 남은 기간 가정 (조합설립 전후 → 입주)
-SMALL = ('가로주택', '소규모재건축', '소규모재개발', '자율주택')
 
 
 def stage_gaps():
@@ -108,7 +108,7 @@ def main():
         p = f['properties']
         if p.get('si', -1) >= 7 or p.get('c') in ('모아타운', '역세권활성화', '역세권장기전세', '역세권안심주택'): continue
         g = polys.get(i) or Point(f['geometry']['coordinates']).buffer(0.0027)  # 경계가 없으면 반경 약 300m
-        apt = '재건축' in (p.get('t') or '') and p.get('c') not in SMALL and '단독' not in (p.get('t') or '')
+        apt = is_apt(p)
         when = lambda r: (r['_ym'], int(r.get('dealDay') or 0))
         buy = sorted(((r, pnu) for pt, r, pnu in src['rtms' if apt else 'rh'] if g.contains(pt)), key=lambda t: when(t[0]), reverse=True)
         if not buy: continue
@@ -180,8 +180,8 @@ def sanity(out, zs):
     print(f"    이상치: 프리미엄<0 {sum(r['prem'] < 0 for r in R.values())} · 갭<0 {sum(1 for r in R.values() if r['init'] is not None and r['init'] < 0)} · "
           f"대지지분>200㎡ {sum(1 for b in out.values() if (b.get('la') or 0) > 200)} · 대지지분<5㎡ {sum(1 for b in out.values() if b.get('la') and b['la'] < 5)}", flush=True)
     nm = lambda i: f"{zs[int(i)]['properties'].get('n')}({zs[int(i)]['properties'].get('s', '')})"
-    for lab, key, rev in (('연수익 상위', 'ann', True), ('프리미엄 음수', 'prem', False)):
-        L = sorted((i for i in R if R[i][key] is not None), key=lambda i: R[i][key], reverse=rev)[:8]
+    for lab, key, rev in (('연수익 상위(매수 제한 제외)', 'ann', True), ('프리미엄 음수', 'prem', False)):
+        L = sorted((i for i in R if R[i][key] is not None and not zs[int(i)]['properties'].get('bx')), key=lambda i: R[i][key], reverse=rev)[:8]
         print(f'    {lab}: ' + ' | '.join(f"{nm(i)} 매수{out[i]['pr'] / 1e4:.1f}억 지분{out[i]['la']}㎡ 공시{out[i]['gj']} 권리{R[i]['right'] / 1e4:.1f}억 "
                                          f"완공{zv[i]['v84'] / 1e4:.1f}억 총{R[i]['total'] / 1e4:.1f}억 연{R[i]['ann'] or 0:.1%} {R[i]['yr']}년" for i in L), flush=True)
 

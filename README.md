@@ -24,7 +24,7 @@
 | 어디서 | 무엇을 | 어떻게 |
 |---|---|---|
 | 집 PC (윈도우) | 읍면동·연속지적도·용도지역·토지소유정보 | `collect.bat` 더블클릭 → `data/seed/`에 동별 압축 저장 → 자동 커밋·푸시 |
-| GitHub Actions | 건축물대장 표제부 → 지표 계산 → 지도 배포 | `data/seed` 푸시되면 자동 실행 (매월 2일에도 실행) |
+| GitHub Actions | 건축물대장 표제부 → 지표 계산 → 지도 배포 | `data/seed` 푸시되면 자동 실행 (매주 일요일 새벽에도 실행) |
 
 - `check.bat`: API가 되는지 1분 점검 (아무것도 올리지 않음)
 - `install_auto.bat`: 매일 9시(꺼져 있었으면 켜진 직후) `auto.bat` 자동 실행 등록. 최신 코드 받기 → 기한 지난 동만 수집 → 구 단위로 바로 업로드. 로그는 `logs/auto.log`, 해제는 `install_auto.bat remove`
@@ -33,6 +33,12 @@
 - 소유정보는 원본 행을 저장하지 않고 필지별 집계(추정 소유자 수·국공유 여부 등)만 커밋
 - 처음 PC 준비: Python 3.12, Git 설치 → `git clone https://github.com/jaehyunlee1221/Redev-map` → `collect.bat` 실행하면 `.env`(브이월드 키) 입력창이 열림
 - `pipeline/seed.py`: (보조) 브이월드에서 직접 받은 shp/csv 파일 변환
+
+- GitHub에서 받은 원본(건축물대장·실거래)은 릴리스 `data-raw`에 보관 (`tools/store.sh`, 최근 2개). 지우면 처음부터 다시 받음
+- 배포 전 `pipeline/check.py`가 빠진 파일을 점검 → 문제가 있으면 배포하지 않고 지난번 지도를 유지
+
+## 매수 제한 규칙
+`config.yaml`의 `regulation`과 `pipeline/rules.py`: 투기과열지구 조합원 지위 양도 제한, 토지거래허가구역. 규제가 바뀌면 `config.yaml`만 수정
 
 ## 설정
 Secrets: `DATA_GO_KR_KEY`(Decoding 키). 브이월드 키는 PC의 `.env`에만 둠

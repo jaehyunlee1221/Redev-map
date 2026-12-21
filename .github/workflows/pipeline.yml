@@ -13,10 +13,10 @@ on:
         description: '실거래 수집 (off = 이미 받은 데이터로 지도만 다시 계산)'
         default: 'on'
   schedule:
-    - cron: '0 18 1 * *'   # 매월 2일 03:00 KST
+    - cron: '0 18 * * 6'   # 매주 일요일 03:00 KST (최근 실거래 갱신 + 못 받은 과거분 이어받기)
 
 permissions:
-  contents: read
+  contents: write      # 수집 데이터 보관용 릴리스 (tools/store.sh)
   pages: write
   id-token: write
 
@@ -38,52 +38,49 @@ jobs:
           ~/venv/bin/pip install -q -r requirements-ci.txt
           echo "$HOME/venv/bin" >> $GITHUB_PATH
       - run: python -m pytest -q tests
-      - uses: actions/cache/restore@v4      # 건축물대장 캐시 (25일 이내 받은 동은 건너뜀)
-        with: { path: data/raw, key: 'raw-${{ github.run_id }}', restore-keys: raw- }
-      - name: fetch
+      - name: restore                       # 지난번까지 받은 건축물대장·실거래 (릴리스 data-raw)
+        run: bash tools/store.sh restore
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: fetch                         # 몇 건 실패해도 계속 (지난번 받은 것 사용). 많이 비면 check에서 배포 중단
+        continue-on-error: true
         run: python -m pipeline.fetch "$REGION" bldgs 2>&1 | tee fetch.log; exit ${PIPESTATUS[0]}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
       - name: market                        # 모델용: 아파트 실거래·지하철역 (실패해도 지도 빌드는 계속)
-        if: always() && inputs.market != 'off'
+        if: inputs.market != 'off'
         continue-on-error: true
-        timeout-minutes: 90
-        run: python -m pipeline.market 3000 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
+        timeout-minutes: 140
+        run: python -m pipeline.market 3000 120 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
-      - uses: actions/cache/save@v4         # 일부 실패해도 받은 건 저장 → 다음 실행에서 이어받음
+      - name: save                          # 일부 실패해도 받은 건 보관 → 다음 실행에서 이어받음
         if: always()
-        with: { path: data/raw, key: 'raw-${{ github.run_id }}' }
+        continue-on-error: true
+        run: bash tools/store.sh save
+        env: { GH_TOKEN: '${{ github.token }}' }
       - name: build
-        if: always()                        # 수집이 일부 실패해도 받은 동까지는 지도에 반영
         run: python -m pipeline.build "$REGION" 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
       - name: redev                         # 정비사업 구역·단계 (서울 열린데이터광장)
-        if: always()
         run: python -m pipeline.redev 2>&1 | tee redev.log; exit ${PIPESTATUS[0]}
         env:
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
           DUMP: '1'
       - name: released                      # 해제 구역 (서울시 정비구역 결정고시 이력) + 서울 도시계획 데이터 원본
-        if: always()
         continue-on-error: true
         run: python -m pipeline.released 2>&1 | tee released.log; exit ${PIPESTATUS[0]}
         env: { SEOUL_API_KEY: '${{ secrets.SEOUL_API_KEY }}' }
       - name: features                      # 성공가능성 모델용 구역 변수 (기준연도 시점 노후도 등)
-        if: always()
         continue-on-error: true
         run: python -m pipeline.features 2>&1 | tee features.log; exit ${PIPESTATUS[0]}
         env: { DUMP: '1' }
       - name: value                         # 완공 후 가치 (주변 신축 아파트 현재 시세) → 지도 팝업
-        if: always()
         continue-on-error: true
         run: python -m pipeline.value 2>&1 | tee value.log; exit ${PIPESTATUS[0]}
       - name: invest                        # 투자 기초 숫자 (구역 안 빌라·아파트 매매·전세, 대지지분, 공시지가, 남은 기간)
-        if: always()
         continue-on-error: true
         run: python -m pipeline.invest 2>&1 | tee invest.log; exit ${PIPESTATUS[0]}
       - name: score                         # 해제위험 등급 (LightGBM + SHAP 사유) → 지도 팝업
-        if: always()
         continue-on-error: true
         run: python -m pipeline.score 2>&1 | tee score.log; exit ${PIPESTATUS[0]}
       - uses: actions/cache@v4              # 벡터타일 도구 (한 번 빌드해 두고 재사용)
@@ -96,29 +93,28 @@ jobs:
           git clone -q --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /tmp/tc
           make -C /tmp/tc -j4 >/dev/null && mkdir -p ~/tippecanoe && cp /tmp/tc/tippecanoe ~/tippecanoe/
       - name: tiles                         # 필지 → 벡터타일 (지도에서 확대·이동이 빠름)
-        if: always()
         run: |
           ~/tippecanoe/tippecanoe -q -o site/data/parcels.pmtiles -l parcels -Z14 -z15 --no-tile-size-limit --no-feature-limit \
             --no-tiny-polygon-reduction --force site/data/parcels.ndjson
           rm site/data/parcels.ndjson; du -sh site/data/parcels.pmtiles site/data/p | tee -a build.log
+      - name: check                         # 빠진 파일이 있으면 여기서 실패 → 배포 안 하고 지난번 지도 유지
+        run: python -m pipeline.check 2>&1 | tee check.log; exit ${PIPESTATUS[0]}
       - name: report                        # 로그 끝부분을 annotation으로 남김 (로그인 없이 API로 조회 가능)
         if: always()
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'invest'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'invest', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
                   print(f'::notice title={n}.log::{t}')
           EOF
       - uses: actions/upload-pages-artifact@v3
-        if: always()
         with: { path: site }
 
   deploy:
     needs: build
-    if: always() && needs.build.result != 'cancelled'
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
