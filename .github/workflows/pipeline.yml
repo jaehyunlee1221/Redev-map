@@ -10,7 +10,7 @@ on:
         description: 'config.yaml 지역 키 또는 시군구코드 (예: test / seoul / seoul,seongnam / 11650)'
         default: seeded
       market:
-        description: '실거래 수집 (off = 이미 받은 데이터로 지도만 다시 계산)'
+        description: '실거래 수집 (on = 최대 90분, quick = 최대 30분, off = 이미 받은 데이터로 지도만 다시 계산)'
         default: 'on'
   schedule:
     - cron: '0 18 * * 6'   # 매주 일요일 03:00 KST (최근 실거래 갱신 + 못 받은 과거분 이어받기)
@@ -55,7 +55,7 @@ jobs:
         if: inputs.market != 'off'
         continue-on-error: true
         timeout-minutes: 100
-        run: python -m pipeline.market 3000 90 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
+        run: python -m pipeline.market 3000 ${{ inputs.market == 'quick' && 30 || 90 }} 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}

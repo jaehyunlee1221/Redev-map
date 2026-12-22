@@ -56,10 +56,10 @@ def order(ms):
     return ms[-24:][::-1] + ms[:-24]
 
 
-def collect(name, url, fields, start, cap, until):
-    """RAW/{name}/{구}/{연월}.json. 이미 받은 달은 건너뜀 (최근 두 달은 신고 기한 때문에 다시 받음). cap=최대 호출 수, until=멈출 시각
+def collect(name, url, fields, start, cap, until, last=None):
+    """RAW/{name}/{구}/{연월}.json. 이미 받은 달은 건너뜀 (최근 두 달은 신고 기한 때문에 다시 받음). cap=최대 호출 수, until=멈출 시각, last=최근 몇 달만
     → (이번에 받은 달 수, 아직 남은 달 수)"""
-    ms, sggs = list(months(start)), regions('seeded')
+    ms, sggs = list(months(start))[-last if last else 0:], regions('seeded')
     recent, base = set(ms[-2:]), RAW / name
     todo = [(g, ym) for ym in order(ms) for g in sggs if ym in recent or not (base / g / f'{ym}.json').exists()]
     lock, st = threading.Lock(), dict(ok=0, err=0, stop=None)
@@ -89,8 +89,9 @@ def fetch_all(cap, minutes):
     """아파트 매매 → 추가 실거래. API별 최대 cap회, 전체 minutes분 안에서 (못 받은 건 다음 실행에 이어받음)"""
     if not DK: return print('DATA_GO_KR_KEY 없음 → 실거래 건너뜀', flush=True)
     until = time.time() + minutes * 60
-    collect('rtms', RT, FIELDS, (2006, 1), cap, until - minutes * 30)  # 과거분이 많을 때 전월세 몫의 시간을 남김
-    for nm, (path, fields, start) in EXTRA.items(): collect(nm, f'https://apis.data.go.kr/1613000/{path}', fields, start, cap, until)
+    A = [('rtms', RT, FIELDS, (2006, 1))] + [(nm, f'https://apis.data.go.kr/1613000/{path}', fields, start) for nm, (path, fields, start) in EXTRA.items()]
+    for a in A: collect(*a, cap, until, 24)  # 종류마다 최근 24개월(지도 계산에 바로 쓰임)부터 다 받고
+    for i, a in enumerate(A): collect(*a, cap, until - minutes * 30 * (i == 0))  # 남는 시간에 과거분. 아파트 매매가 시간을 다 쓰지 않게
 
 
 def fetch_stations():
