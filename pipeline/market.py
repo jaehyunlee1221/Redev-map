@@ -90,7 +90,7 @@ def fetch_all(cap, minutes):
     if not DK: return print('DATA_GO_KR_KEY 없음 → 실거래 건너뜀', flush=True)
     until = time.time() + minutes * 60
     A = [('rtms', RT, FIELDS, (2006, 1))] + [(nm, f'https://apis.data.go.kr/1613000/{path}', fields, start) for nm, (path, fields, start) in EXTRA.items()]
-    for a in A: collect(*a, cap, until, 24)  # 종류마다 최근 24개월(지도 계산에 바로 쓰임)부터 다 받고
+    for a in sorted(A, key=lambda a: ('rtms', 'rh', 'rhrent', 'silv', 'aptrent').index(a[0])): collect(*a, cap, until, 24)  # 종류마다 최근 24개월(지도 계산에 바로 쓰임)부터 다 받고
     for i, a in enumerate(A): collect(*a, cap, until - minutes * 30 * (i == 0))  # 남는 시간에 과거분. 아파트 매매가 시간을 다 쓰지 않게
 
 
