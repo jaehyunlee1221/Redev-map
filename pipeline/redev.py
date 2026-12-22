@@ -2,7 +2,7 @@
   서울: 열린데이터광장 '서울특별시 도시정비사업 통계'(OA-22856, API TbSeoulRedevStatus, 분기 갱신). 키 SEOUL_API_KEY (없으면 sample=5건)
   위치: 대표 지번(JIBUN_ADDR) → 우리가 받은 필지(PNU)의 대표점. 아직 수집 안 된 구는 건너뜀 → 구를 받을 때마다 늘어남
   python -m pipeline.redev"""
-import os, re, json, sys, datetime
+import os, re, json, sys, math, datetime
 import requests
 from shapely.geometry import shape, mapping, Point
 from shapely.ops import unary_union
@@ -179,32 +179,84 @@ def zone_polys(feats, ps, areas=None, label='정비구역', near=1e-3):
     return out, rep
 
 
-def add_dosim(pp, feats, loc):
-    """도심복합지구 경계마다 사업 점을 만듦. 이름·단계·세대수는 data/dosim.json(보도자료 정리)에서 400m 안 가장 가까운 것"""
+DOSIM_ST = ('후보지', '예정지구', '지구지정', '계획승인', '보상', '이주', '철거', '착공', '준공')
+DOSIM_SI = dict(zip(DOSIM_ST, (-1, -1, 0, 4, 5, 6, 6, 7, 8)))  # 도심복합 단계 → 지도 단계 색(STAGES 번호)
+
+
+def year_later(d):
+    return f'{int(d[:4]) + 1}{d[4:]}'.replace('-02-29', '-02-28')
+
+
+def split_poly(g, cs):
+    """붙어 있어 한 덩어리로 잡힌 지구를 나눔. cs=[(x, y, 공고 면적㎡)] → 조각들. 두 지구 사이 선은 거리² − 반지름²이 같은 곳(면적이 큰 쪽이 더 넓게)"""
+    from shapely.geometry import Polygon
     from .features import m_per_deg
+    kx, ky = m_per_deg(g.centroid.y)
+    L, out = 5e4, []
+    for i, (xi, yi, ai) in enumerate(cs):
+        h = g
+        for j, (xj, yj, aj) in enumerate(cs):
+            if i == j: continue
+            dx, dy = (xj - xi) * kx, (yj - yi) * ky
+            d = math.hypot(dx, dy) or 1
+            t = (d * d + (ai - aj) / math.pi) / (2 * d)  # i에서 j쪽으로 t m까지가 i의 몫
+            ux, uy = dx / d, dy / d
+            q = [(t * ux - L * uy, t * uy + L * ux), (t * ux + L * uy, t * uy - L * ux), ((t - L) * ux + L * uy, (t - L) * uy - L * ux), ((t - L) * ux - L * uy, (t - L) * uy + L * ux)]
+            h = h.intersection(Polygon([(xi + a / kx, yi + b / ky) for a, b in q]))
+        out.append(h)
+    return out
+
+
+def add_dosim(pp, feats, loc):
+    """도심복합지구: data/dosim.json(고시·공고·보도 정리)의 사업마다 점을 만들고 토지이용계획 경계(pp)를 붙임.
+    경계가 없으면(후보지 등) 공고 면적의 추정 원은 main()에서. 경계만 있고 사업을 모르면 '단계 확인 필요'"""
+    from .features import m_per_deg, circle
     sites = json.loads((ROOT / 'data' / 'dosim.json').read_text(encoding='utf-8'))['sites']
     dp = OUT / 'dongs.geojson'
     ds = [(f['properties']['n'].split(), shape(f['geometry'])) for f in json.loads(dp.read_text(encoding='utf-8'))['features']] if dp.exists() else []
-    geo = [shape(f['geometry']) for f in pp]
-    own = {}  # 경계 번호 → 사업. 한 사업은 가장 가까운(400m 안) 경계 하나에만
+    m2 = lambda g: g.area * m_per_deg(g.centroid.y)[0] * m_per_deg(g.centroid.y)[1]
+    geo, own, miss, i0 = [shape(f['geometry']) for f in pp], {}, [], {}
     for s in sites:
-        q = Point(s['x'], s['y'])
+        xy = loc.find(s['gu'], s['j'])[0] if loc and s.get('j') else None
+        if xy and s.get('x') and Point(xy).distance(Point(s['x'], s['y'])) * 1e5 > 300: xy = None  # 지번을 잘못 찾은 것 (정리해 둔 좌표와 300m 넘게 다름)
+        xy = xy or ([s['x'], s['y']] if s.get('x') else None)
+        if not xy: miss.append(s['n']); continue
+        q = Point(xy)
         k = min(range(len(geo)), key=lambda k: geo[k].distance(q), default=None)
-        if k is not None and geo[k].distance(q) * 111000 < 400: own.setdefault(k, s)
-    hit = 0
+        if k is not None and geo[k].distance(q) * 1e5 < 60: own.setdefault(k, []).append((s, xy))
+        how = '대략 위치' if s.get('near') else '지번'
+        ev = {n.split(' (')[0]: d for d, n, *_ in s['nt']}
+        pre = ev.get('예정지구 지정')
+        p = dict(n=s['n'], gu=s['gu'], c='도심복합', t=f"도심 공공주택 복합사업 ({s['k']})", s=s['s'], si=DOSIM_SI[s['s']], ds=DOSIM_ST.index(s['s']), ba=s.get('ar'), bh=s.get('hh'),
+                 a=' '.join(x for x in (s['gu'], s.get('j')) if x), loc=how, cp=s.get('cp'), ok=s.get('ok'), hd=s.get('hd'), op=s.get('op'), nx=s.get('nx'), nt=s['nt'],
+                 dl=year_later(pre) if s['s'] == '예정지구' and pre and len(pre) == 10 else None)
+        i0[s['n']] = len(feats)
+        feats.append(dict(type='Feature', geometry=dict(type='Point', coordinates=[round(xy[0], 6), round(xy[1], 6)]), properties={k: v for k, v in p.items() if v not in (None, '')}))
+    hit, none, extra = 0, 0, []
+    tag = lambda f, i: f['properties'].update({k: feats[i]['properties'][k] for k in ('n', 's', 'si', 'gu')}, c='도심복합', zi=i)
     for k, (f, g) in enumerate(zip(pp, geo)):
+        L = own.get(k) or []
+        if len(L) > 1:  # 붙어 있는 지구 여러 곳 → 공고 면적 비율로 나눔 (추정 분할)
+            for (s, xy), h in zip(L[1:], split_poly(g, [(*xy, s.get('ar') or m2(g) / len(L)) for s, xy in L])[1:]):
+                if h.is_empty: continue
+                n = dict(type='Feature', geometry=mapping(set_precision(h, 1e-6)), properties=dict(cut=1)); tag(n, i0[s['n']]); extra.append(n); hit += 1
+            g = split_poly(g, [(*xy, s.get('ar') or m2(g) / len(L)) for s, xy in L])[0]
+            f['geometry'] = mapping(set_precision(g, 1e-6)); f['properties']['cut'] = 1
+        if L:
+            s, xy = L[0]; i = i0[s['n']]
+            if s.get('ar') and m2(g) > 1.8 * s['ar']:  # 다른 지구가 붙어 있는데 이름을 모름 → 공고 면적 1.5배 원으로 잘라냄
+                v = g.intersection(circle(*xy, s['ar'] * 1.5))
+                if not v.is_empty: f['geometry'] = mapping(set_precision(v, 1e-6)); f['properties']['cut'] = 1
+            elif not s.get('ar'): feats[i]['properties']['ba'] = round(m2(g)); feats[i]['properties']['bae'] = 1  # 공고 면적을 몰라 경계로 잰 값
+            tag(f, i); hit += 1; continue
+        if m2(g) < 2000: f['properties']['c'] = KIND_LABEL['도심복합']; continue  # 자투리 필지
         c = g.representative_point()
-        kx, ky = m_per_deg(c.y)
-        ar = g.area * kx * ky
-        if ar < 2000: f['properties']['c'] = KIND_LABEL['도심복합']; continue  # 자투리 필지
         nm = next((n for n, d in ds if d.contains(c)), ['', ''])
-        s = own.get(k)
-        p = dict(n=s['n'] if s else f'{nm[-1]} 도심복합지구', gu=nm[-2] if len(nm) > 1 else '', c='도심복합', t='도심 공공주택 복합사업', s=s['s'] if s else '단계 확인 필요',
-                 si=s['si'] if s else 0, ba=round(ar), a=' '.join(nm[1:]), loc='경계')
-        if s: p.update({k: v for k, v in dict(bh=s['hh'], pd=s['d'], cp=s['cp'], ok=s['ok'], url=s['u']).items() if v}); hit += 1
-        f['properties'].update(n=p['n'], s=p['s'], si=p['si'], gu=p['gu'], c='도심복합', zi=len(feats))
-        feats.append(dict(type='Feature', geometry=dict(type='Point', coordinates=[round(c.x, 6), round(c.y, 6)]), properties=p))
-    print(f'  도심복합지구 {len(pp)}개 경계 → 사업 점 (단계·세대수 확인 {hit})', flush=True)
+        feats.append(dict(type='Feature', geometry=dict(type='Point', coordinates=[round(c.x, 6), round(c.y, 6)]),
+                          properties=dict(n=f'{nm[-1]} 도심복합지구', gu=nm[-2] if len(nm) > 1 else '', c='도심복합', t='도심 공공주택 복합사업', s='단계 확인 필요', si=0, ba=round(m2(g)), bae=1, a=' '.join(nm[1:]), loc='경계')))
+        tag(f, len(feats) - 1); none += 1
+    pp += extra
+    print(f'  도심복합 사업 {len(i0)}곳 (토지이용계획 경계 {hit}곳) · 이름 모르는 경계 {none} · 위치 모름 {miss}', flush=True)
 
 
 def check_polys(polys, feats, n0, areas):

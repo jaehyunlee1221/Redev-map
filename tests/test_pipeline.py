@@ -506,15 +506,29 @@ def test_special_rules(tmp_path, monkeypatch):
     from pipeline import redev, special
     from pipeline.rules import blocked, caution
     from pipeline.invest import remain_years
-    p = dict(c='도심복합', si=5, ok=1); q = dict(c='도심복합', si=0, cp=2099)
+    p = dict(c='도심복합', si=5, ok='2020-01-02'); q = dict(c='도심복합', si=0, cp=2099)
     assert blocked(p, '11380') and not caution(p) and not blocked(q, '11380') and '무주택' in caution(q) and remain_years(q, {}) > 50
     assert blocked(dict(c='역세권장기전세', t='장기전세주택', si=5), '11440') and not blocked(dict(c='역세권장기전세', t='장기전세주택', si=4), '11440')
     # 경계 → 사업 점 (이름은 가까운 것만)
     monkeypatch.setattr(redev, 'OUT', tmp_path)
-    pp = [dict(geometry=sq(127.0136, 37.5525, 0.001), properties=dict(n='x')), dict(geometry=sq(127.10, 37.70, 0.001), properties=dict(n='x'))]
+    pp = [dict(geometry=sq(127.0136, 37.5525, 0.001), properties=dict(n='x')), dict(geometry=sq(127.10, 37.70, 0.001), properties=dict(n='x')), dict(geometry=sq(126.9255, 37.6185, 0.003), properties=dict(n='x'))]
     fs = [None]
     redev.add_dosim(pp, fs, None)
-    assert fs[1]['properties']['n'] == '약수역' and fs[1]['properties']['bh'] == 1616 and '확인' in fs[2]['properties']['s'] and pp[0]['properties']['zi'] == 1
+    Z = {f['properties']['n']: (i, f['properties']) for i, f in enumerate(fs) if f}
+    assert Z['약수역'][1]['bh'] == 1616 and pp[0]['properties']['zi'] == Z['약수역'][0] and '확인' in fs[pp[1]['properties']['zi']]['properties']['s']
+    # 후보지: 경계 없이도 단계·기준일·공고가 붙음 / 예정지구: 1년 기한
+    h = Z['효창공원앞역 북측'][1]
+    assert (h['s'], h['ds'], h['si'], h['hd'], h['ba']) == ('후보지', 0, -1, '2026-10-01', 93262) and h['nt'][0][4] == 1 and '2026-10-01' in caution(h)
+    assert Z['목동역 인근'][1]['dl'] == '2026-12-26' and redev.year_later('2024-02-29') == '2025-02-28'
+    # 붙어 있는 지구는 나눔: 겹치지 않고 합하면 원래 경계
+    from shapely.geometry import shape
+    G = [shape(f['geometry']) for f in pp if f['properties'].get('zi') in (Z['불광1 근린공원'][0], Z['불광동 329-32'][0], Z['연신내역'][0])]
+    assert len(G) >= 2 and all(a.intersection(b).area < 1e-9 for k, a in enumerate(G) for b in G[k + 1:])
+    # 계획 승인 뒤 6개월까지만 승계 가능
+    from pipeline.rules import transfer_until
+    assert transfer_until(dict(ok='2026-08-31')) == '2027-02-28' and transfer_until(dict(ok='2026-08-06')) == '2027-02-06' and blocked(dict(c='도심복합', ok='1'), '11380')
+    S = {s[0]: s for s in special.signals(dict(h, bx=None), dict(r=.7), special.spans())}
+    assert S['사업 단계'][2] == 0 and '중간값' in S['지구지정까지 걸린 기간'][3]
     S = {s[0]: s[2] for s in special.signals(dict(c='역세권장기전세', s='사전검토', si=-1), dict(ha=1.2, r=.65, st=300, per=.8))}
     assert S == {'사업 단계': 0, '구역 면적': 2, '역 거리': 1, '노후도': 1, '소유자 1명당 분양 물량': 0}
 
@@ -534,3 +548,18 @@ def test_shift_merge(monkeypatch):
     assert [f['properties'].get('yk') for f in fs] == [1, 2, None, None, None] and all(f['properties']['sh'] == 300 for f in fs) and fs[0]['properties']['pr'] == 100
     assert [special.kind(f['properties']) for f in fs] == ['역세권장기전세', '역세권장기전세', None, None, None]
     assert '추정' in caution(fs[1]['properties']) and '추정' not in caution(fs[0]['properties']) and rights_year(fs[0]['properties']) == 2024
+
+
+def test_price():
+    from pipeline import price
+    r = price.row(dict(dealAmount='40,000', excluUseAr='50', landAr='33.058', buildYear='1995', dealDay='3', umdNm='효창동', jibun='10-1', mhouseNm='가빌라'), 202611)
+    assert r[9] == 4000 and r[10] == round(40000 / (50 / 3.3058)) and price.age(r) == 31 and price.row(dict(dealAmount='', excluUseAr='50'), 202611) is None
+    now = price.ym_back(0)
+    mk = lambda ppl, by, ym=now, d=1: [ym, d, ppl * 10, 50, 33.058, by, '2', '', '', ppl, 1000]
+    y = now // 100
+    ts = [mk(4000 + 10 * i, y - 30) for i in range(11)] + [mk(9000, y - 2) for _ in range(5)]
+    o = price.summarize(ts, [mk(3000, y - 30)] * 5 + [mk(9000, y - 1)] * 5, False, False)
+    assert o['l'][0] == 4050 and o['l'][3] == 11 and o['q'] == 2 and o['g'][0] == ['10년 이하', 9000, 5] and o['r'] == [3000, 5]  # 신축은 대표값·구역 밖 비교에서 빠짐
+    assert price.summarize(ts, [], True, False)['q'] == 1 and price.summarize(ts[:2], [], False, False)['q'] == 0 and 'l' not in price.summarize(ts[:2], [], False, False)
+    h = price.summarize([mk(4000, 1990, 202601)] * 3 + [mk(5000, 1990, 202611)] * 4, [], False, False, '2026-10-01')['h']
+    assert h == [4000, 3, 5000, 4]

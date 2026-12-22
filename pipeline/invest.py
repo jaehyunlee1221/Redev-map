@@ -56,7 +56,7 @@ def remain_years(p, step, rem=None):
     if p.get('c') in SMALL: return SMALL_Y.get(si, 4.0)
     if si >= 8: return 0
     if p.get('c') == '도심복합':  # 정부·LH가 밝힌 착공 목표 (없으면 단계로 가정). 지금까지는 목표보다 늦어지는 편
-        return round((max(p['cp'] - date.today().year, 0) if p.get('cp') else 1 if si >= 6 else 4) + BUILD_Y, 1)
+        return round((max(p['cp'] - date.today().year, 0) if p.get('cp') else 1 if si >= 6 else 6 if p.get('ds') == 0 else 5 if p.get('ds') == 1 else 4) + BUILD_Y, 1)
     k = STAGE_KEY.get(si)
     yrs = PRE_Y if k is None else 0
     k0 = k or 'zd'

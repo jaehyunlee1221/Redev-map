@@ -3,6 +3,8 @@
     → 그 뒤에 산 사람은 원칙적으로 현금청산 (도시정비법 39조 2항, 소규모주택정비법 24조). 매도인 10년 보유·5년 거주 등 예외는 물건마다 확인
   - 토지거래허가구역: 아파트(국토부 지정), 신통기획 후보지(서울시 지정)
   규제가 바뀌면 config.yaml만 고치면 됨"""
+import calendar
+from datetime import date
 from .common import CFG
 
 REG = CFG['regulation']
@@ -21,12 +23,23 @@ def is_apt(p):
     return '재건축' in t and p.get('c') not in SMALL and '단독' not in t
 
 
+def transfer_until(p):
+    """도심복합: 현물보상 지위를 넘겨받을 수 있는 마지막 날 (복합사업계획 승인 + 6개월). 승인 전이면 None, 승인일을 모르면 이미 지난 것으로"""
+    ok = str(p.get('ok') or '')
+    if not ok: return None
+    if len(ok) < 10: return '0000-00-00'
+    y, m = divmod(int(ok[:4]) * 12 + int(ok[5:7]) - 1 + 6, 12)
+    return f'{y}-{m + 1:02d}-{min(int(ok[8:]), calendar.monthrange(y, m + 1)[1]):02d}'
+
+
 def blocked(p, sgg):
     """조합원 지위를 넘겨받을 수 없는 단계면 사유, 아니면 None. si: 2=조합설립 … 5=관리처분"""
     if not any(str(sgg).startswith(str(x)) for x in REG['overheated']): return None
     si, c, t = p.get('si', -1), p.get('c'), p.get('t') or ''
     if c in SMALL_UNION: return f'{c} 조합설립인가 이후' if si >= 2 else None
-    if c == '도심복합': return '복합사업계획 승인 뒤 6개월이 지나 새 집 받을 지위를 넘겨받기 어려움' if p.get('ok') else None
+    if c == '도심복합':
+        until = transfer_until(p)
+        return '복합사업계획 승인 뒤 6개월이 지나 새 집 받을 지위를 넘겨받기 어려움' if until and until < str(date.today()) else None
     if c in SMALL or c in ('모아타운', '역세권활성화', '역세권안심주택'): return None
     if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else None
     return '재개발 관리처분인가 이후' if si >= 5 else None
@@ -50,8 +63,12 @@ def rights_year(p):
 def caution(p):
     """사업별 매수 조건. 도심복합: 후보지 선정일(2021.6.29 이전 발표지는 2021.6.29) 뒤에 사면 원칙은 현금청산,
     무주택자가 현물보상 지위승계 특약을 맺고 사업자(LH·SH) 확인을 받으면 예외 (공공주택특별법, 2025.8.1 이후 소유권 이전분)"""
-    if p.get('c') == '도심복합' and not p.get('ok'):
-        return '무주택자만 가능: 현물보상 지위승계 특약을 계약에 넣고 LH·SH 확인을 받아야 새 집을 받음. 유주택자이거나 절차를 빠뜨리면 현금청산. 매도인이 후보지 선정 전부터 가진 사람인지도 확인'
+    if p.get('c') == '도심복합':
+        until = transfer_until(p)
+        if until and until < str(date.today()): return None
+        hd = f"우선공급 기준일 {p['hd']} 뒤에 사면 원칙은 현금청산. " if p.get('hd') else ''
+        return (hd + '무주택자만 예외: 현물보상 지위승계 특약을 계약에 넣고 LH·SH 확인을 받아야 새 집을 받음. 매도인이 기준일 전부터 가진 사람인지도 확인'
+                + (f'. 복합사업계획 승인 뒤 6개월({until})까지만 가능' if until else ''))
     if p.get('yk'):
         return '역세권 재개발(정비계획 방식): 정비계획 공람 공고 뒤 지은 빌라는 현금청산. ' + ('장기전세 방식인지는 이름으로 추정한 것이라 확인 필요' if p['yk'] == 2 else '')
     if p.get('c') == '역세권장기전세':

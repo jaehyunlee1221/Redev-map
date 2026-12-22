@@ -88,6 +88,9 @@ jobs:
       - name: special                       # 역세권 장기전세·도심복합 판단 신호
         continue-on-error: true
         run: python -m pipeline.special 2>&1 | tee special.log; exit ${PIPESTATUS[0]}
+      - name: price                         # 구역별 평당가 (중위·표본 수·연차별·구역 밖 비교)
+        continue-on-error: true
+        run: python -m pipeline.price 2>&1 | tee price.log; exit ${PIPESTATUS[0]}
       - name: invest                        # 투자 기초 숫자 (구역 안 빌라·아파트 매매·전세, 대지지분, 공시지가, 남은 기간)
         continue-on-error: true
         run: python -m pipeline.invest 2>&1 | tee invest.log; exit ${PIPESTATUS[0]}
@@ -122,7 +125,7 @@ jobs:
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'invest', 'discover', 'special', 'changes', 'check'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'changes', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
