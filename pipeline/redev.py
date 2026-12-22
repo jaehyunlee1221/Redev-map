@@ -251,7 +251,10 @@ def plus_programs(loc, feats):
     from .released import fetch, norm
     names = {norm(f['properties']['n']): i for i, f in enumerate(feats)}
     tree = STRtree([Point(f['geometry']['coordinates']) for f in feats]) if feats else None
-    out, att, moved = [], 0, []
+    out, att, moved, dup = [], 0, [], []
+    for f in feats:  # 서울시 통계의 역세권 재개발 → 역세권 목록에도 (장기전세인지는 이름으로만 추정)
+        p = f['properties']
+        if '역세권' in p['n'] and '활성화' not in p['n'] and '도시정비' in (p.get('t') or ''): p['yk'] = 2
     last = max((v for f in feats for k, v in f['properties'].items() if k in DATES and v <= str(datetime.date.today())), default='9999')  # 서울시 통계가 담고 있는 마지막 날짜 (분기 갱신)
     for sv in PLUS:
         for r in fetch(sv):
@@ -277,12 +280,25 @@ def plus_programs(loc, feats):
                     if c == '신통기획': p['st'] = f'{st} {dt[:7]}'.strip()
                     for k, v in info.items(): p.setdefault(k, v)
                     continue
+            if sv == 'vnBsnsSttAr':  # 같은 구역이 서울시 통계에도 있으면 점을 또 찍지 않고 정보만 덧붙임
+                i = names.get(norm(nm))
+                if i is None and xy and tree is not None:
+                    j = int(tree.nearest(Point(xy)))
+                    if Point(xy).distance(Point(feats[j]['geometry']['coordinates'])) < 5e-5: i = j
+                if i is not None:
+                    p = feats[i]['properties']; dup.append(f"{nm}={p['n']}")
+                    if c == '역세권장기전세': p['yk'] = 1
+                    elif p.get('yk') == 2: p.pop('yk')  # 다른 역세권 사업(활성화·안심주택)으로 확인됨
+                    if r.get('SBW_STT'): p.setdefault('sbw', r['SBW_STT'].strip())
+                    for k, v in info.items(): p.setdefault(k, v)
+                    continue
             if not xy: continue
             p = dict(n=nm, gu=(r.get('SITE_CODE_NM') or '').strip(), c=c, t=cl, s=st or '미상', si=plus_si(st), pd=dt or None,
                      a=(r.get('BSNS_ADDR') or '').strip(), loc=how, ba=round(r.get('BSNS_AREA') or 0) or None, sbw=(r.get('SBW_STT') or '').strip() or None, **info)
             out.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties={k: v for k, v in p.items() if v not in (None, '')}))
     from collections import Counter
     print(f'서울시 통계 마지막 날짜 {last} → 이후 서울플랜+에서 단계 갱신 {len(moved)}곳: {moved[:30]}', flush=True)
+    print(f"역세권: 서울시 통계 구역 {sum('yk' in f['properties'] for f in feats)}곳을 역세권 목록에 포함 · 두 출처에 다 있는 곳 {len(dup)}: {dup[:30]}", flush=True)
     print(f'서울플랜+ 사업 {len(out)}개 추가 · 기존 정비구역에 정보 덧붙임 {att}개 · 유형 {dict(Counter(f["properties"]["c"] for f in out))}', flush=True)
     return out
 

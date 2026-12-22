@@ -509,3 +509,20 @@ def test_special_rules(tmp_path, monkeypatch):
     assert fs[1]['properties']['n'] == '약수역' and fs[1]['properties']['bh'] == 1616 and '확인' in fs[2]['properties']['s'] and pp[0]['properties']['zi'] == 1
     S = {s[0]: s[2] for s in special.signals(dict(c='역세권장기전세', s='사전검토', si=-1), dict(ha=1.2, r=.65, st=300, per=.8))}
     assert S == {'사업 단계': 0, '구역 면적': 2, '역 거리': 1, '노후도': 1, '소유자 1명당 분양 물량': 0}
+
+
+def test_shift_merge(monkeypatch):
+    """서울시 통계의 역세권 재개발도 역세권 목록에, 두 출처에 다 있으면 점은 하나"""
+    from pipeline import redev, released, special
+    from pipeline.rules import caution, rights_year
+    mk = lambda n, x, t='도시정비형 재개발': dict(geometry=dict(coordinates=[x, 37.5]), properties=dict(n=n, s='추진위', si=1, t=t, sh=300))
+    row = lambda n, cl: dict(CLASSIFY_L_NM=cl, PROPEL_CD_NM='구역지정', BSNS_NAME=n, SITE_CODE_NM='구', BSNS_ADDR=n, RENTAL=100)
+    fs = [mk('가역세권', 127.0), mk('나역세권', 127.1), mk('다역세권', 127.2), mk('라역세권 활성화', 127.3), mk('마구역', 127.4)]
+    monkeypatch.setattr(released, 'fetch', lambda s: [row('가역세권', '장기전세주택'), row('다역세권', '청년안심주택'), row('새역세권', '장기전세주택')] if s == 'vnBsnsSttAr' else [])
+    class L:
+        def find(self, gu, a): return ([127.9, 37.5], '정확')
+    out = redev.plus_programs(L(), fs)
+    assert [f['properties']['n'] for f in out] == ['새역세권']
+    assert [f['properties'].get('yk') for f in fs] == [1, 2, None, None, None] and all(f['properties']['sh'] == 300 for f in fs) and fs[0]['properties']['pr'] == 100
+    assert [special.kind(f['properties']) for f in fs] == ['역세권장기전세', '역세권장기전세', None, None, None]
+    assert '추정' in caution(fs[1]['properties']) and '추정' not in caution(fs[0]['properties']) and rights_year(fs[0]['properties']) == 2024

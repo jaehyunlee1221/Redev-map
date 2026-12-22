@@ -450,7 +450,7 @@ function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투�
   let nbx = 0;  // 매수 제한이라 뺀 곳 수
   const L = Z.map((f, i) => ({ f, i, r: invest(i), s: ZS?.z?.[i] })).filter(x => x.r && x.r.total != null && +x.f.properties.si <= 4 && (neg || (x.r.prem >= 0 && !x.r.nw))
     && (x.s ? GL.indexOf(GL[x.s.g - 1]) <= GL.indexOf(mg) : mg === 'E' || ['small', 'shift', 'dosim'].includes(ty))  // 등급이 없는 유형(소규모·도시정비형)은 전체를 보거나 소규모만 볼 때
-    && x.r.init <= cap * 1e4 && (!ty || (ty === 'shift' ? x.f.properties.c === '역세권장기전세' : ty === 'dosim' ? x.f.properties.c === '도심복합' : ty === 'redev' ? !/재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : ty === 'rebuild' ? /재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : SMALLG.includes(x.f.properties.c))))
+    && x.r.init <= cap * 1e4 && (!ty || (ty === 'shift' ? ZX?.[x.i]?.k === '역세권장기전세' : ty === 'dosim' ? x.f.properties.c === '도심복합' : ty === 'redev' ? !/재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : ty === 'rebuild' ? /재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : SMALLG.includes(x.f.properties.c))))
     .filter(x => !x.f.properties.bx || (nbx++, bxOn))
     .sort((a, b) => so === 'gain' ? b.r.gain - a.r.gain : so === 'init' ? a.r.init - b.r.init : (b.r.ann ?? -9) - (a.r.ann ?? -9));
   const e = x => x == null ? '–' : (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
@@ -491,7 +491,7 @@ const SGC = ['var(--bad)', 'var(--warn)', 'var(--ok)'], sgDot = s => `<span clas
 function sigHtml(i) {
   const x = ZX?.[i];
   if (!x) return '';
-  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${ccol(Z[i].properties.c)}">판단 신호 <span style="font-size:11px;color:#6b7280">(초록 좋음 · 노랑 주의 · 빨강 나쁨 · 회색 모름)</span>
+  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${ccol(x.k)}">판단 신호 <span style="font-size:11px;color:#6b7280">(초록 좋음 · 노랑 주의 · 빨강 나쁨 · 회색 모름)</span>
     ${x.sig.map(([n, v, s, w]) => `<details style="font-size:12px;margin-top:3px"><summary style="cursor:pointer">${sgDot(s)}${n} <b style="float:right">${v}</b></summary><div style="color:#6b7280;font-size:11px;padding-left:15px">${w}</div></details>`).join('')}
     ${x.ow ? `<div style="font-size:11px;color:#6b7280;margin-top:3px">추정 소유자 ${fmt(x.ow)}명${x.ap ? ' (경계가 추정이라 오차 큼)' : ''}</div>` : ''}
     <div style="color:#9ca3af;font-size:10px;margin-top:3px">성공·실패 사례가 적어 확률 모델 대신 규칙으로 본 신호입니다. 주민 동의율은 공개 자료가 없어 빠져 있으니 추진 주체에 확인하세요.</div></div>`;
@@ -499,7 +499,7 @@ function sigHtml(i) {
 function specialPanel() {
   const c = $('xc')?.value ?? '역세권장기전세', gu = $('xg')?.value ?? '', so = $('xs')?.value ?? 'sig', hb = $('xb')?.checked ?? false;
   const score = i => { const s = (ZX[i]?.sig || []).map(x => x[2] ?? 0.7); return s.length ? s.reduce((a, b) => a + b, 0) / s.length - (s.includes(0) ? 0.5 : 0) : -1; };
-  const all = Object.keys(ZX || {}).map(Number).filter(i => Z[i].properties.c === c);
+  const all = Object.keys(ZX || {}).map(Number).filter(i => ZX[i].k === c);
   const inv = i => { const r = invest(i); return r && r.total != null ? r : null; };
   const val = { sig: i => -score(i), per: i => -(ZX[i].per ?? -1), si: i => -Z[i].properties.si, gain: i => -(inv(i)?.gain ?? -9e9) }[so];
   const L = all.filter(i => (!gu || Z[i].properties.gu === gu) && (hb || !Z[i].properties.bx)).sort((a, b) => val(a) - val(b));
@@ -511,7 +511,7 @@ function specialPanel() {
     <select id="xs" style="width:49%;padding:6px;margin-bottom:6px">${[['sig', '신호 좋은 순'], ['per', '소유자당 물량 순'], ['si', '단계 빠른 순'], ['gain', '안전마진 순']].map(([k, l]) => o(k, l, so)).join('')}</select>
     ${nb ? `<label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="xb" ${hb ? 'checked' : ''}> 매수 제한 구역도 포함 (${nb}곳)</label>` : ''}
     <div class="note" style="margin:0 0 6px">${c === '도심복합' ? 'LH·SH가 땅을 수용해 짓는 공공사업입니다. 후보지 선정 뒤에 사면 무주택자가 승계 특약과 사업자 확인을 갖춘 경우에만 새 집을 받습니다.' : '역 근처 용적률을 올려 주고 늘어난 몫의 절반가량을 장기전세로 내는 민간 재개발입니다. 구역지정 전이 많아 단계와 소유자당 물량을 먼저 보세요.'}</div>
-    ${L.map(i => { const p = Z[i].properties, x = ZX[i], r = inv(i); return `<div class="zi" data-i="${i}">${x.sig.map(s => `<span title="${s[0]}">${sgDot(s[2])}</span>`).join('').replaceAll('margin-right:5px', '')}<br><b>${p.n}</b> <span style="color:#6b7280">${p.s || ''}</span>${bxTag(p)}<br>
+    ${L.map(i => { const p = Z[i].properties, x = ZX[i], r = inv(i); return `<div class="zi" data-i="${i}">${x.sig.map(s => `<span title="${s[0]}">${sgDot(s[2])}</span>`).join('').replaceAll('margin-right:5px', '')}<br><b>${p.n}</b> <span style="color:#6b7280">${p.s || ''}${p.yk === 2 ? ' · 방식 추정' : ''}</span>${bxTag(p)}<br>
       <span style="font-size:12px;color:#374151">${[p.gu, p.pu || p.bh ? `${fmt(p.pu || p.bh)}세대` : '', x.per != null ? `소유자당 ${x.per.toFixed(1)}세대` : '', x.r != null ? `노후 ${pct(x.r)}` : ''].filter(Boolean).join(' · ')}</span>
       ${r ? `<br><span style="font-size:11px;color:#6b7280">매수 ${eok(r.b.pr)} · 총 ${eok(Math.round(r.total))} → ${r.u}㎡ 신축 ${eok(Math.round(r.val))} · 안전마진 ${r.gain < 0 ? '-' : ''}${eok(Math.abs(Math.round(r.gain)))}</span>` : ''}</div>`; }).join('') || '<div class="note">해당하는 구역이 없습니다</div>'}`;
   closePop(); $('panel').style.display = 'block';

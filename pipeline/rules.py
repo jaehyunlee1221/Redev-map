@@ -10,6 +10,11 @@ SMALL_UNION = ('가로주택', '소규모재건축', '소규모재개발')      
 SMALL = SMALL_UNION + ('자율주택',)
 
 
+def is_shift(p):
+    """역세권 장기전세 계열인지: 서울플랜+ 분류(c) 또는 서울시 통계의 역세권 도시정비형 재개발(yk: 1=서울플랜+에서 확인, 2=이름으로 추정)"""
+    return p.get('c') == '역세권장기전세' or bool(p.get('yk'))
+
+
 def is_apt(p):
     """아파트 재건축인지 (단독주택재건축·소규모는 빌라 매물로 봄)"""
     t = p.get('t') or ''
@@ -38,7 +43,7 @@ def rights_year(p):
     """권리산정기준일 근사 연도: 이 해부터 준공된 신축 빌라는 분양권이 없을 수 있음 (실제 기준일은 구역마다 고시 → 확인 필요).
     구역지정일이 있으면 그 해, 후보지·소규모는 config 기본값. 아파트 재건축은 해당 없음"""
     if is_apt(p): return None
-    base = REG['rights_shift_year' if p.get('c') == '역세권장기전세' else 'rights_default_year']
+    base = REG['rights_shift_year' if is_shift(p) else 'rights_default_year']
     return min(int(p['zd'][:4]), base) if p.get('zd') and p.get('c') not in SMALL else base
 
 
@@ -47,6 +52,8 @@ def caution(p):
     무주택자가 현물보상 지위승계 특약을 맺고 사업자(LH·SH) 확인을 받으면 예외 (공공주택특별법, 2025.8.1 이후 소유권 이전분)"""
     if p.get('c') == '도심복합' and not p.get('ok'):
         return '무주택자만 가능: 현물보상 지위승계 특약을 계약에 넣고 LH·SH 확인을 받아야 새 집을 받음. 유주택자이거나 절차를 빠뜨리면 현금청산. 매도인이 후보지 선정 전부터 가진 사람인지도 확인'
+    if p.get('yk'):
+        return '역세권 재개발(정비계획 방식): 정비계획 공람 공고 뒤 지은 빌라는 현금청산. ' + ('장기전세 방식인지는 이름으로 추정한 것이라 확인 필요' if p['yk'] == 2 else '')
     if p.get('c') == '역세권장기전세':
         return '재개발(정비계획) 방식인지 먼저 확인: 지구단위계획·주택법 방식이면 조합원 구조가 다름. 정비계획 공람 공고 뒤 지은 빌라는 현금청산'
     return None
