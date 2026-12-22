@@ -594,9 +594,9 @@ def test_gongsi_appraise():
     from pipeline import gongsi
     from pipeline.invest import appraise, calc
     y = __import__('time').localtime().tm_year
-    pr = [dict(mgmBldrgstPk='1', stdDay=f'{y - 5}0101', hsprc='100000000'), dict(mgmBldrgstPk='1', stdDay=f'{y}0101', hsprc='200000000'), dict(mgmBldrgstPk='2', stdDay=f'{y}0101', hsprc='300000000')]
-    ar = [dict(mgmBldrgstPk='1', exposPubuseGbCd='1', area='59.9', flrNo='2'), dict(mgmBldrgstPk='1', exposPubuseGbCd='2', area='10'), dict(mgmBldrgstPk='2', exposPubuseGbCd='1', area='59.9', flrNo='3')]
-    us = gongsi.units(pr, ar)
+    r = lambda ho, fl, yy, v: dict(dongNm='', hoNm=ho, floorNm=fl, prvuseAr='59.9', stdrYear=str(yy), pblntfPc=str(v))
+    us = gongsi.units([r('201', '2', y - 5, 100000000), r('201', '2', y, 200000000), r('301', '3층', y, 300000000)])
+    assert gongsi.floor('지하1') == -1 and gongsi.floor('-1') == -1 and gongsi.floor('12층') == 12
     assert gongsi.match(us, 60, '3') == (30000, y) and gongsi.match(us, 60, '2') == (20000, y) and gongsi.match(us, 84, '2') is None
     b = dict(k='villa', pr=70000, ex=60, la=30, gj=4000000, by=1995)
     assert appraise(dict(b, hp=30000)) == 60000 and appraise(dict(b, hp=30000, of=dict(kh=1.65))) == 49500 and appraise(dict(b, hp=50000)) == 70000
@@ -624,3 +624,32 @@ def test_notices():
     F = [dict(properties=dict(n=n, gu=g, a=a, si=0)) for n, g, a in (('효창공원앞역세권', '용산구', ''), ('자양4동A구역주택재개발사업', '광진구', ''), ('다른곳', '용산구', ''))]
     redev.add_notices(F)
     assert F[0]['properties']['of']['s84'] == 169605 and F[0]['properties']['ba'] == 103402.7 and F[1]['properties']['of']['kh'] == 2.5 and 'of' not in F[2]['properties']
+
+
+def test_grow_block():
+    """대표 지번이 있는 블록 필지를 먼저 채우고, 이미 고시된 구역과 도로 건너는 뒤로"""
+    from shapely.geometry import box, Point
+    from pipeline.block import grow
+    from pipeline.features import m_per_deg
+    kx, ky = m_per_deg(37.5)
+    b = lambda x, y, w=20, h=20: box(127 + x / kx, 37.5 + y / ky, 127 + (x + w) / kx, 37.5 + (y + h) / ky)
+    P = [(b(x * 20, y * 20), dict(jm='대', nb=1, no=1)) for x in range(5) for y in range(4)] + [(b(-30 - x * 20, y * 20), dict(jm='대', nb=1, no=1)) for x in range(5) for y in range(4)]
+    xy = (127 + 30 / kx, 37.5 + 30 / ky)  # 오른쪽 블록(100×80m)의 왼쪽
+    g = grow(xy, 8000, P)
+    assert abs(g.area * kx * ky - 8000) < 50 and g.symmetric_difference(b(0, 0, 100, 80)).area * kx * ky < 200
+    h = grow(xy, 4000, P, [b(40, 0, 60, 80)])
+    assert h.intersection(b(40, 0, 60, 80)).area * kx * ky < 5
+    assert grow((127.01, 37.5), 4000, P) is None
+
+
+def test_gongsi_collect(tmp_path, monkeypatch):
+    """PC 수집: 목록에 있는 지번만, 받은 것은 건너뛰고, 비었던 것은 나중에 다시"""
+    from pipeline import gongsi, fetch
+    y, calls = __import__('time').localtime().tm_year, []
+    monkeypatch.setattr(gongsi, 'SEED', tmp_path); monkeypatch.setattr(gongsi, 'rd', lambda s, n: __import__('json').loads(__import__('gzip').decompress((tmp_path / (n + '.gz')).read_bytes())) if (tmp_path / (n + '.gz')).exists() else None)
+    monkeypatch.setattr(fetch, 'get', lambda u, **k: ['1' * 19, '2' * 19])
+    def ned(k, url, stdrYear): calls.append(k); return [dict(hoNm='1', floorNm='1', prvuseAr='50', stdrYear=str(stdrYear), pblntfPc='150000000')] if k[0] == '1' else []
+    monkeypatch.setattr(fetch, 'ned', ned)
+    assert gongsi.collect() == 2 and calls.count('2' * 19) == 2
+    calls.clear(); assert not gongsi.collect() and not calls
+    assert gongsi.rd('', 'gongsi.json')['1' * 19]['u'] == [[50.0, 1, 15000, y]]

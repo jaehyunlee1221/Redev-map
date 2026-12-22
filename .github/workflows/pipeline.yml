@@ -3,7 +3,7 @@ name: pipeline
 on:
   push:                    # 코드·설정이 바뀌면 자동 실행 (지역은 저장소 변수 REGION, 없으면 seeded)
     branches: [main]
-    paths: ['pipeline/**', 'site/**', 'config.yaml', 'data/seed/**', 'data/dosim.json', '.github/workflows/pipeline.yml']
+    paths: ['pipeline/**', 'site/**', 'config.yaml', 'data/seed/**', 'data/dosim.json', 'data/notices.json', '.github/workflows/pipeline.yml']
   workflow_dispatch:
     inputs:
       region:
@@ -94,14 +94,6 @@ jobs:
       - name: invest                        # 투자 기초 숫자 (구역 안 빌라·아파트 매매·전세, 대지지분, 공시지가, 남은 기간)
         continue-on-error: true
         run: python -m pipeline.invest 2>&1 | tee invest.log; exit ${PIPESTATUS[0]}
-      - name: gongsi                        # 구역 안 빌라의 공동주택 공시가격 (받은 만큼 투자 숫자에 반영, 나머지는 다음 실행에)
-        continue-on-error: true
-        run: python -m pipeline.gongsi 25 2>&1 | tee gongsi.log; exit ${PIPESTATUS[0]}
-        env: { DATA_GO_KR_KEY: '${{ secrets.DATA_GO_KR_KEY }}' }
-      - name: save-gongsi
-        continue-on-error: true
-        run: if grep -q '받음' gongsi.log; then bash tools/store.sh save; fi
-        env: { GH_TOKEN: '${{ github.token }}' }
       - name: score                         # 해제위험 등급 (LightGBM + SHAP 사유) → 지도 팝업
         continue-on-error: true
         run: python -m pipeline.score 2>&1 | tee score.log; exit ${PIPESTATUS[0]}
@@ -133,7 +125,7 @@ jobs:
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'gongsi', 'discover', 'special', 'changes', 'check'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'changes', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')

@@ -269,6 +269,9 @@ def main(arg, mode):
 
 def collect(arg, mode):
     if mode == 'bldgs': return bldgs_all(regions(arg), int(os.environ.get('BLDGS_MINUTES', 190)))
+    if mode == 'vworld' and arg != '99999':  # 투자 계산에 쓰는 빌라·아파트의 공시가격 먼저 (몇 분)
+        from . import gongsi
+        if gongsi.collect(): push('공시가격')
     for sgg in regions(arg):
         if mode == 'vworld':
             run(SEED / sgg / 'dongs.json.gz', lambda: [feat(f, 6, **{k: f['properties'].get(k, '') for k in ('emd_cd', 'full_nm', 'emd_kor_nm')})

@@ -388,7 +388,7 @@ function sourceHtml(i) {
   const p = Z[i].properties, B = ZP.find(x => x.properties.zi === i)?.properties, nt = p.nt || [], last = nt[nt.length - 1], ds = p.c === '도심복합';
   const tag = k => `<span style="font-size:10px;color:#fff;background:${TG[k][1]};border-radius:3px;padding:0 4px">${TG[k][0]}</span>`;
   const R = [['단계', ds ? (last ? (last[4] ? 'o' : 'p') : 'n') : 'o', ds ? (last ? `${last[1]}${last[0] ? ' ' + last[0] : ''}${last[2] ? ' · ' + last[2] : ''}` : '확인된 공고 없음') : p.c || p.pd ? '서울플랜+ 사업 현황' : '서울시 도시정비사업 통계 (분기 갱신)'],
-    ['경계', !B ? 'n' : B.approx || B.cut || B.sus || ['제한', '촉진'].includes(B.fs) ? 'e' : 'o', !B ? '경계 자료 없음' : B.approx ? '아직 고시된 경계가 없어 면적만큼 그린 원' : B.fs === '단지' ? '아파트 단지 필지 (주소 지번)' : B.fs === '제한' ? `개발행위·건축허가 제한지역으로 추정한 경계${B.cut ? ' (여러 구역을 나눔)' : ''}` : B.fs === '촉진' ? '뉴타운에서 다른 구역을 뺀 추정 경계' : B.cut ? '붙어 있는 구역을 면적으로 나눈 경계' : B.sus ? '면적과 세대수가 맞지 않아 의심' : '토지이용계획(브이월드)에 등재된 필지'],
+    ['경계', !B ? 'n' : B.approx || B.cut || B.sus || ['제한', '촉진'].includes(B.fs) ? 'e' : 'o', !B ? '경계 자료 없음' : B.bk ? '아직 고시된 경계가 없어 대표 지번 둘레 필지를 면적만큼 모은 추정 범위 (실제 경계와 절반쯤만 겹칠 수 있음)' : B.approx ? '아직 고시된 경계가 없어 면적만큼 그린 원' : B.fs === '단지' ? '아파트 단지 필지 (주소 지번)' : B.fs === '제한' ? `개발행위·건축허가 제한지역으로 추정한 경계${B.cut ? ' (여러 구역을 나눔)' : ''}` : B.fs === '촉진' ? '뉴타운에서 다른 구역을 뺀 추정 경계' : B.cut ? '붙어 있는 구역을 면적으로 나눈 경계' : B.sus ? '면적과 세대수가 맞지 않아 의심' : '토지이용계획(브이월드)에 등재된 필지'],
     p.ba ? ['면적', p.bae ? 'c' : ds && !nt.some(x => x[4]) ? 'p' : 'o', p.bae ? '공고 면적을 몰라 경계로 잰 값' : ds ? '지구 공고·보도' : '사업 현황 자료'] : null,
     p.bh || p.pu ? ['계획 세대', ds && !nt.some(x => x[4]) ? 'p' : 'o', '계획 단계 숫자라 바뀔 수 있음'] : null,
     ZR?.z?.[i] ? ['평당가', 'c', `국토부 실거래 ${pplOf(i)?.[3] ?? ZR.z[i].n}건 (${ZR.meta.asof} 기준)`] : null,
@@ -417,12 +417,12 @@ function setHP(i, j, v) {
 const PICK = {};  // 구역별로 고른 매수 거래 [거래 번호, 받을 평형]
 const PY = m2 => (m2 / 3.3058).toFixed(1);  // ㎡ → 평
 function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how 계산 설명, ratio 비례율 } (만원)
-  const of = Z[i].properties.of || {}, apt = ZI.z[i].k === 'apt', my = HP[hpKey(i, t)], hp = my || t[12], ratio = of.r ?? A.ratio;
+  const of = Z[i].properties.of || {}, apt = ZI.z[i].k === 'apt', my = HP[hpKey(i, t)], hp = my || (apt && !of.kh ? null : t[12]), ratio = of.r ?? A.ratio;
   let a = null, how = '', cap = false;
   if (hp) {
     const k = apt ? of.kh ?? A.kha : of.kh ?? A.kh;
     a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t[13] ? `(${t[13]}년)` : ''} × ${k}${of.kh ? '(이 구역 고시)' : ''}`;
-  } else if (apt) { a = t[2]; how = '재건축 아파트는 시세로 평가 → 이 집 실거래가'; }
+  } else if (apt) { a = t[2]; how = `재건축 아파트는 시세로 평가 → 이 집 실거래가${t[12] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}`; }
   else if (t[4] && t[5]) {
     const age = t[11] ? new Date().getFullYear() - t[11] : 40, k = of.kl ?? A.land;
     a = t[4] * t[5] * k / 1e4 + t[3] * 1.25 * A.bld * Math.max(0.1, 1 - age / 50);
@@ -514,7 +514,7 @@ ${row('권리가액 추정', e(r.right), `${r.RO.how} · 비례율 ${r.RO.ratio}
       ${row('안전마진', `<span style="color:${r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.gain)}</span>`, `신축 시세 − 총 투자금 · 남은 기간 약 ${r.yr}년${r.ann != null ? ` · 연 ${(r.ann * 100).toFixed(1)}% (분담금·전세금 내는 시점 반영)` : ''}`)}
     </table>
     ${r.low ? judgeHtml(i, r) : ''}
-    <div style="font-size:11px;margin-top:4px">이 집 공시가격 <input type="number" inputmode="numeric" value="${HP[hpKey(i, T[r.j])] || ''}" placeholder="${T[r.j][12] || '예: 79100'}" style="width:84px;padding:3px" onchange="setHP(${i},${r.j},this.value)">만원 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">찾아보기</a><div style="color:#9ca3af">${HP[hpKey(i, T[r.j])] ? '넣은 공시가격으로 계산 중 (지우면 원래대로)' : b.k === 'apt' ? `넣으면 공시가격 × ${r.of.kh ?? r.A.kha}로 계산 (공시가격은 시세의 69% 수준)` : T[r.j][12] ? '건축물대장의 공시가격으로 계산 중' : '넣으면 고시 방식(공시가격 × 보정률)으로 다시 계산'}</div></div>
+    <div style="font-size:11px;margin-top:4px">이 집 공시가격 <input type="number" inputmode="numeric" value="${HP[hpKey(i, T[r.j])] || ''}" placeholder="${T[r.j][12] || '예: 79100'}" style="width:84px;padding:3px" onchange="setHP(${i},${r.j},this.value)">만원 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">찾아보기</a><div style="color:#9ca3af">${HP[hpKey(i, T[r.j])] ? '넣은 공시가격으로 계산 중 (지우면 원래대로)' : b.k === 'apt' ? `넣으면 공시가격 × ${r.of.kh ?? r.A.kha}로 계산 (공시가격은 시세의 69% 수준)` : T[r.j][12] ? `${T[r.j][13] || ''}년 공시가격(브이월드)으로 계산 중` : '넣으면 고시 방식(공시가격 × 보정률)으로 다시 계산'}</div></div>
 ${r.ppl ? `<div style="font-size:11px;margin-top:3px">이 거래의 대지 평당 <b>${fmt(Math.round(r.ppl))}만원</b>${pplOf(i) && ZR.z[i].k === 'villa' ? ` (구역 중간값 ${fmt(pplOf(i)[0])}만)` : ''}</div>` : ''}
     <div style="font-size:10px;color:#9ca3af">추정치. 이주비 이자·보유세·양도세·다주택 취득세 중과 미반영, 실제 감정가·비례율·분담금은 관리처분 때 확정 · <a href="#" onclick="assumePanel();return false">가정 바꾸기</a></div></div>`;
 }
@@ -638,7 +638,7 @@ function zonePopup(f, at, parcelLink) {
      ${investHtml(i)}
      ${riskHtml(i)}
      ${sourceHtml(i)}
-     ${ZP.some(x => x.properties.zi === i && x.properties.approx) ? '<div style="color:#92400e;font-size:11px;margin-top:4px">경계 미확정 — 지도에 점선 원은 구역 면적만큼 그린 추정 범위입니다 (신통 대상지·초기 구역은 정비구역 경계가 아직 고시되지 않음)</div>' : ''}
+     ${ZP.some(x => x.properties.zi === i && x.properties.approx) ? '<div style="color:#92400e;font-size:11px;margin-top:4px">경계 미확정 — 지도의 점선은 구역 면적만큼 그린 추정 범위입니다. 매물이 구역에 드는지는 구청에 꼭 확인하세요 (신통 대상지·초기 구역은 정비구역 경계가 아직 고시되지 않음)</div>' : ''}
      ${ZP.some(x => x.properties.zi === i && x.properties.sus) ? '<div style="color:#92400e;font-size:11px;margin-top:4px">⚠ 경계 의심 — 지도 경계의 면적이 계획 세대수와 맞지 않습니다. 구역 분석과 매물이 틀릴 수 있습니다</div>' : ''}
      ${hasPoly ? `<button onclick="zoneStats(${i})" style="margin-top:8px;width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:#fff">구역 분석 (토지 유형·용도지역·소유자·종교/학교)</button>` : ''}
      ${z.url ? `<a href="${z.url}" target="_blank" rel="noopener" style="display:block;margin-top:4px;font-size:12px">정비사업 정보몽땅 →</a>` : ''}

@@ -333,11 +333,47 @@ def fill_polys(polys, feats, ps, loc, areas, n0):
     return len(done)
 
 
-def add_notices(feats):
+def fit_blocks(polys, feats, loc, areas, n0):
+    """경계가 없는 사업(신통 대상지·초기 구역·가로주택 등): 면적을 알면 대표 지번 둘레 필지를 면적만큼 모아 '추정 범위'로 (approx=1, bk=1).
+    필지로 못 맞추면 같은 면적의 원 (지도에는 둘 다 점선·연하게)"""
+    from .block import grow, Near
+    from .released import norm
+    from .rules import is_apt
+    from .features import circle
+    dp = OUT / 'dongs.geojson'
+    near = Near(loc, [(f['properties']['c'], shape(f['geometry'])) for f in json.loads(dp.read_text(encoding='utf-8'))['features']]) if dp.exists() else None
+    of = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
+    todo = []
+    for i, f in enumerate(feats):
+        pr = f['properties']
+        a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
+        if (i in of and not of[i]['properties'].get('approx')) or not a or (pr.get('si', -1) >= 7 and i not in of): continue  # 착공 이후는 이미 공사장
+        todo.append((a, i))
+    solid = [shape(f['geometry']) for f in polys if not any(f['properties'].get(k) for k in ('approx', 'sus'))]
+    tree, extra, n = STRtree(solid), [], dict(필지=0, 원=0)
+    for a, i in sorted(todo):  # 작은 구역부터. 먼저 맞춘 범위와도 겹치지 않게
+        pr, xy = feats[i]['properties'], feats[i]['geometry']['coordinates']
+        big = circle(*xy, max(a * 8, 40000), 8)
+        # 모아타운·촉진지구처럼 구역을 품는 넓은 경계 안에 있으면 그 경계는 빼지 않음
+        kn = [g for g in [solid[j] for j in tree.query(big, predicate='intersects')] + [g for g in extra if g.intersects(big)] if not g.contains(Point(xy))]
+        g = grow(xy, a, near(xy, a), kn, is_apt(pr), (of.get(i) or {}).pop('_in', None)) if near else None
+        n['필지' if g is not None else '원'] += 1
+        if g is not None: extra.append(g)
+        else: g = around(xy, a, solid) if pr.get('ds') in (0, 1) else circle(*xy, a, 8)
+        new = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1, **({'bk': 1} if g is (extra[-1] if extra else None) else {})})
+        if i in of: polys[next(k for k, f in enumerate(polys) if f is of[i])] = new
+        else: polys.append(new)
+    for f in polys: f.pop('_in', None)
+    print(f'  경계 없는 사업 {len(todo)}곳의 추정 범위: 필지 모음 {n["필지"]} · 원 {n["원"]}', flush=True)
+
+
+def add_notices(feats, loc=None):
     """정비계획 고시문의 사업성 추정(비례율·조합원 분양가·보정률)을 이름으로 구역에 붙임 → properties.of"""
     hit = []
     for n in json.loads((ROOT / 'data' / 'notices.json').read_text(encoding='utf-8'))['n']:
         c = [f['properties'] for f in feats if f['properties'].get('gu') == n['gu'] and f['properties'].get('si', -1) < 8 and re.search(n['m'], f"{f['properties']['n']} {f['properties'].get('a', '')}".replace('  ', ' '))]
+        xy = loc.find(n['gu'], n['j'])[0] if loc and n.get('j') else None
+        if xy: c = [f['properties'] for f in feats if f['properties'] in c and Point(f['geometry']['coordinates']).distance(Point(xy)) * 1e5 < 600]  # 이름만 비슷한 먼 구역은 뺌
         for p in c:
             p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'mk', 'd', 'no', 'u') if k in n}
             if n.get('ar') and not p.get('ba'): p['ba'] = n['ar']
@@ -359,6 +395,7 @@ def check_polys(polys, feats, n0, areas):
         ar = g.area * kx * ky
         a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
         if a and not 0.4 <= ar / a <= 2.5:
+            if ar < a: f['_in'] = g  # 고시 경계의 일부만 있는 것 → 범위 추정 때 반드시 넣음
             f['geometry'] = mapping(set_precision(circle(*feats[i]['geometry']['coordinates'], a, 8), 1e-6)); f['properties']['approx'] = 1
             fixed.append(f"{pr.get('n')} {ar / 1e4:.1f}→{a / 1e4:.1f}ha")
         elif not a and (pr.get('bh') or 0) >= 100 and not 60 <= pr['bh'] / (ar / 1e4) <= 1500:
@@ -489,22 +526,10 @@ def main():
         polys += pp
         print(f'  {KIND_LABEL[kd]} 경계 {len(pp)}개 (사업과 매칭 {len(rp)}개)', flush=True)
     from .features import circle, zone_areas as _za
-    add_notices(feats)
+    add_notices(feats, loc)
     fixed = check_polys(polys, feats, n0, _za())
     fill_polys(polys, feats, ps, loc, _za(), n0)
-    # 경계가 없는 사업(신통 대상지·초기 구역 등): 면적을 알면 같은 면적의 원을 '추정 범위'로 (approx=1, 지도에 점선·연하게)
-    has = {f['properties']['zi'] for f in polys if 'zi' in f['properties']}
-    areas, napx, known = zone_areas(), 0, [shape(f['geometry']) for f in polys]
-    for i, f in enumerate(feats):
-        pr = f['properties']
-        a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
-        if i in has or not a or (pr.get('si', -1) >= 7): continue  # 착공 이후는 이미 공사장
-        g = circle(*f['geometry']['coordinates'], a, 8)
-        if pr.get('ds') in (0, 1): g = around(f['geometry']['coordinates'], a, known)
-        polys.append(dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)),
-                          properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1}))
-        napx += 1
-    print(f'  경계 없는 사업 {napx}곳은 면적 기준 추정 원으로 표시', flush=True)
+    fit_blocks(polys, feats, loc, _za(), n0)
     from .rules import mark
     sg = {g: c[:5] for (g, _), c in loc.dong.items()}
     for f in feats:  # 매수 제한·토지거래허가 표시 (지도 팝업·투자 추천)

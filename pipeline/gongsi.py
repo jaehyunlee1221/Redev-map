@@ -1,26 +1,32 @@
-"""공동주택 공시가격: 투자 계산에 나오는 빌라 거래(구역 안 최근 거래)의 지번만 골라 건축물대장 '주택가격'·'전유공용면적'에서 받음
-  고시문의 종전자산 추정이 '공동주택 공시가격 × 보정률'이라 권리가액 계산에 씀. 아파트는 세대가 많아 받지 않음(실거래 시세로 계산)
-  RAW/gongsi/{pnu}.json = {'d': 받은 날, 'u': [[전용㎡, 층, 공시가격 만원, 기준연도], …]}
-  python -m pipeline.gongsi [분]   → 받은 게 있으면 투자 숫자를 다시 만듦"""
-import json, sys, time, threading
+"""공동주택 공시가격: 투자 계산에 나오는 거래(구역 안 최근 거래)의 지번만 브이월드 '공동주택가격 속성조회'에서 받음
+  고시문의 종전자산 추정이 '공동주택 공시가격 × 보정률'이라 빌라 권리가액 계산에 쓰고, 아파트는 시세와 나란히 보여 줌
+  브이월드는 국내 IP만 받으므로 PC(collect.bat)가 받음: 지도에 올라간 목록(gongsi_want.json) → data/seed/gongsi.json.gz → 커밋
+  건축물대장 '주택가격'은 빌라가 거의 비어 있어 쓰지 않음 (2026-12 확인: 빌라 2,354개 지번 중 0건)
+  gongsi.json = {pnu: {'d': 받은 날, 'u': [[전용㎡, 층, 공시가격 만원, 기준연도], …]}}"""
+import re, time, threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from .common import RAW, wr
+from functools import lru_cache
+from .common import SEED, rd, wr
 
-API, DIR, DAYS = 'https://apis.data.go.kr/1613000/BldRgstHubService/', RAW / 'gongsi', 200
+API, LIST = 'https://api.vworld.kr/ned/data/getApartHousingPriceAttr', 'https://jaehyunlee1221.github.io/Redev-map/data/gongsi_want.json'
+DAYS, EMPTY = 150, 30  # 다시 받는 기간(일). 비어 있던 지번은 더 자주
 num = lambda v: float(str(v or 0).replace(',', '') or 0)
 
 
-def units(price, area):
-    """주택가격 행 + 전유공용면적 행 → [[전용㎡, 층, 공시가격 만원, 기준연도]] (전유부마다 가장 최근 공시만)"""
-    A = {}
-    for r in area:
-        if str(r.get('exposPubuseGbCd')) == '1' and num(r.get('area')): A[str(r.get('mgmBldrgstPk'))] = (num(r['area']), int(num(r.get('flrNo'))) * (-1 if str(r.get('flrGbCd')) == '10' else 1))
+def floor(v):
+    """'3', '3층', '지하1', 'B1', '-1' → 정수 (지하는 음수)"""
+    m = re.search(r'\d+', str(v or ''))
+    return (-1 if re.search(r'지|B|b|-', str(v)) else 1) * int(m[0]) if m else 0
+
+
+def units(rows):
+    """공동주택가격 행 → [[전용㎡, 층, 공시가격 만원, 기준연도]] (호마다 가장 최근 공시만)"""
     P = {}
-    for r in price:
-        k, d, v = str(r.get('mgmBldrgstPk')), str(r.get('stdDay') or r.get('crtnDay') or ''), num(r.get('hsprc'))
-        if k in A and v and d >= P.get(k, ('', 0))[0]: P[k] = (d, v)
-    return [[A[k][0], A[k][1], round(v / 1e4), int(d[:4] or 0)] for k, (d, v) in P.items()]
+    for r in rows:
+        k, y, v, a = (r.get('dongNm'), r.get('hoNm'), r.get('prvuseAr')), int(num(r.get('stdrYear'))), num(r.get('pblntfPc')), num(r.get('prvuseAr'))
+        if a and v and y >= P.get(k, (0,))[0]: P[k] = (y, a, floor(r.get('floorNm')), v)
+    return sorted([a, f, round(v / 1e4), y] for y, a, f, v in P.values())
 
 
 def match(us, ex, fl):
@@ -28,59 +34,46 @@ def match(us, ex, fl):
     if not us: return None
     top = max(u[3] for u in us)
     c = [u for u in us if abs(u[0] - ex) <= .6 and u[3] >= max(top - 1, time.localtime().tm_year - 3)]
-    f = [u for u in c if str(u[1]) == str(fl or '').strip()]
+    f = [u for u in c if u[1] == floor(fl)]
     c = sorted(f or c, key=lambda u: u[2])
     return (c[len(c) // 2][2], c[len(c) // 2][3]) if c else None
 
 
+@lru_cache(1)
+def seed():
+    return rd('', 'gongsi.json') or {}
+
+
 def load(pnu):
-    p = DIR / f'{pnu}.json'
-    return json.loads(p.read_text(encoding='utf-8'))['u'] if p.exists() else []
+    return (seed().get(pnu) or {}).get('u') or []
 
 
-def pages(op, pnu, most=12):
-    from .fetch import get, limit, DK
-    out, n = [], 1
-    while n <= most:
-        b = get(API + op, serviceKey=DK, sigunguCd=pnu[:5], bjdongCd=pnu[5:10], platGbCd='1' if pnu[10] == '2' else '0', bun=pnu[11:15], ji=pnu[15:19], numOfRows=100, pageNo=n, _type='json')['response']
-        if b['header']['resultCode'] not in ('00', '0'): limit(b['header']); raise RuntimeError(str(b['header'])[:200])
-        items = (b['body'].get('items') or {}).get('item') or []
-        out += items if isinstance(items, list) else [items]
-        if n * 100 >= int(b['body']['totalCount']): break
-        n += 1
-    return out
-
-
-def main(minutes=25):
-    from .fetch import Stop, DK
-    wf = RAW / 'gongsi_want.json'
-    if not DK or not wf.exists(): return print('공시가격: 받을 목록이나 키가 없음', flush=True)
-    DIR.mkdir(parents=True, exist_ok=True)
-    fresh = lambda k: (p := DIR / f'{k}.json').exists() and time.time() - json.loads(p.read_text())['d'] < DAYS * 86400
-    todo = [k for k in json.loads(wf.read_text(encoding='utf-8')) if not fresh(k)]
-    until, st, lock = time.time() + minutes * 60, Counter(), threading.Lock()
-    err, stop = Counter(), []
+def collect(minutes=30):
+    """PC에서: 목록을 받아 아직 없거나 오래된 지번만. 100곳마다 저장하므로 끊겨도 이어 받음"""
+    from .fetch import get, ned, Stop, ERR
+    try: want = get(LIST)
+    except Exception as e: return print(f'공시가격 목록을 못 받음 (다음에 다시): {str(e)[:120]}', flush=True)
+    have, path = dict(rd('', 'gongsi.json') or {}), SEED / 'gongsi.json.gz'
+    old = lambda k: k not in have or time.time() - have[k]['d'] > (DAYS if have[k]['u'] else EMPTY) * 86400
+    todo, until, st, err, stop, lock, y = [k for k in want if old(k)], time.time() + minutes * 60, Counter(), Counter(), [], threading.Lock(), time.localtime().tm_year
+    print(f'공동주택 공시가격: 받을 지번 {len(todo)}곳 / 목록 {len(want)}곳', flush=True)
 
     def one(k):
         if stop or time.time() > until: return
         try:
-            pr = pages('getBrHsprcInfo', k)
-            ar = pages('getBrExposPubuseAreaInfo', k) if pr else []
-            us = units(pr, ar)
-            wr(DIR / f'{k}.json', dict(d=int(time.time()), u=us))
+            rows = ned(k, API, stdrYear=y) or ned(k, API, stdrYear=y - 1)  # 올해 공시(4월 말) 전이면 작년 것
+            us = units(rows)
             with lock:
-                st['받음'] += 1; st['가격 있음'] += bool(us); st['가격 행만'] += bool(pr and not us)
-                if st['받음'] <= 2 or (pr and not us and st['가격 행만'] <= 2): print(' 예시', k, '가격', len(pr), pr[:1], '면적', len(ar), ar[:1], '→', us[:3], flush=True)
+                have[k] = dict(d=int(time.time()), u=us); st['받음'] += 1; st['가격 있음'] += bool(us)
+                if st['받음'] <= 2 or rows and not us and st['가격 있음'] < 3: print('  예시', k, len(rows), rows[:1], '→', us[:2], flush=True)
+                if st['받음'] % 100 == 0: wr(path, have); print(f"  {st['받음']}/{len(todo)}", flush=True)
         except Stop as e: stop.append(str(e))
         except Exception as e:
-            with lock: err[type(e).__name__ + ' ' + str(e)[:80].split('serviceKey')[0]] += 1
-            if sum(err.values()) >= 40 and st['받음'] == 0: stop.append('계속 실패')
-    with ThreadPoolExecutor(10) as ex: list(ex.map(one, todo))
-    print(f'공시가격: 받을 지번 {len(todo)}곳 중 {dict(st)} · 실패 {sum(err.values())} {err.most_common(3)} {stop[:1]}', flush=True)
-    if st['가격 있음']:
-        from . import invest
-        invest.main()
-
-
-if __name__ == '__main__':
-    main(float(sys.argv[1]) if len(sys.argv) > 1 else 25)
+            with lock:
+                err[re.sub(r'key=[^&\s]+', 'key=…', str(e))[:120]] += 1
+                if sum(err.values()) >= 20 and not st['받음']: stop.append('계속 실패')
+    with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
+    if st['받음']: wr(path, have)
+    if err: ERR.append(f'공시가격 {sum(err.values())}곳 실패: {err.most_common(1)}')
+    print(f'공동주택 공시가격 {dict(st)} · 실패 {sum(err.values())} {err.most_common(2)} {stop[:1]}', flush=True)
+    return st['받음']
