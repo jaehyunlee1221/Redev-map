@@ -369,3 +369,22 @@ def test_plus_stage_update(monkeypatch):
         def find(self, *a): return None, None
     assert redev.plus_programs(L(), fs) == []
     assert [f['properties']['si'] for f in fs] == [2, 1, 1] and fs[0]['properties']['s'] == '조합설립'
+
+
+def test_bldgs_all(tmp_path, monkeypatch):
+    """처음 받는 동부터, 최근 받은 동은 건너뛰고, 시간·호출 한도면 멈춤"""
+    import os, time
+    from pipeline import fetch
+    monkeypatch.setattr(fetch, 'RAW', tmp_path); monkeypatch.setattr(fetch, 'ERR', [])
+    monkeypatch.setattr(fetch, 'rd', lambda g, n: [dict(properties=dict(emd_cd=f'{g}10{i}')) for i in range(4)])
+    (tmp_path / '11110').mkdir()
+    new, old = tmp_path / '11110' / '1111010000_bldgs.json', tmp_path / '11110' / '1111010100_bldgs.json'
+    new.write_text('[]'); old.write_text('[]'); os.utime(old, (1, 1))
+    calls = []
+    monkeypatch.setattr(fetch, 'bh', lambda g, b: calls.append(b) or [1])
+    assert fetch.bldgs_all(['11110'], 0) == (0, '시간 한도 0분') and not calls
+    assert fetch.bldgs_all(['11110'], 5) == (3, None) and sorted(calls) == ['10100', '10200', '10300']
+    assert fetch.bldgs_all(['11110'], 5) == (0, None)
+    def lim(*a): raise fetch.Stop('LIMIT')
+    monkeypatch.setattr(fetch, 'bh', lim)
+    assert '한도' in fetch.bldgs_all(['11200'], 5)[1]

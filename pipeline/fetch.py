@@ -2,6 +2,8 @@
   PC(국내 IP)   python -m pipeline.fetch seoul+seongnam vworld  → data/seed/{시군구}/*.json.gz (커밋해서 올림)
                  python -m pipeline.fetch test check            → 각 API가 되는지 점검만
   GitHub        python -m pipeline.fetch seeded bldgs          → data/raw/{시군구}/*_bldgs.json"""
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import os, sys, time, subprocess
 import numpy as np
 import requests
@@ -146,6 +148,37 @@ def run(path, fn, days, ver=None):
         return 'ERR'
 
 
+def bldgs_all(sggs, minutes):
+    """건축물대장: 동 단위로 4개씩 동시에, 정한 시간 안에서만. 한 번도 못 받은 동부터 → 못 받은 건 다음 실행에 이어받음 (예전 파일이 있으면 그걸로 지도를 만듦)"""
+    until, st, lock = time.time() + minutes * 60, dict(ok=0, stop=None), threading.Lock()
+    todo = []
+    for sgg in sggs:
+        for f in rd(sgg, 'dongs.json') or []:
+            emd = f['properties']['emd_cd']
+            p = RAW / sgg / f'{emd}00_bldgs.json'
+            age = time.time() - p.stat().st_mtime if p.exists() else float('inf')
+            if age >= DAYS['bldgs'] * 86400: todo.append((-age, sgg, emd, p))
+    todo.sort(key=lambda t: t[0])
+    print(f'건축물대장 받을 동 {len(todo)}개 (처음 {sum(t[0] == float("-inf") for t in todo)})', flush=True)
+
+    def one(t):
+        _, sgg, emd, p = t
+        if st['stop']: return
+        if time.time() > until: st['stop'] = f'시간 한도 {minutes}분'; return
+        t0 = time.time()
+        try: data = bh(sgg, emd[5:] + '00')
+        except Stop as e: st['stop'] = f'일일 호출 한도 ({e})'; return
+        except Exception as e:
+            with lock: ERR.append(f'{p.name}: {e}')
+            return
+        wr(p, data)
+        with lock: st['ok'] += 1; print(f"  {st['ok']}/{len(todo)} {p.name} {len(data)}건, {time.time() - t0:.0f}초", flush=True)
+
+    with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
+    print(f"건축물대장 {st['ok']}/{len(todo)}개 동 받음 · 실패 {len(ERR)}" + (f" · 중단: {st['stop']}" if st['stop'] else ''), flush=True)
+    return st['ok'], st['stop']
+
+
 def push(sgg):
     """PUSH=1이면 구 하나 끝날 때마다 올림 → 지도가 구 단위로 바로바로 갱신"""
     if not os.environ.get('PUSH'): return
@@ -200,6 +233,7 @@ def main(arg, mode):
 
 
 def collect(arg, mode):
+    if mode == 'bldgs': return bldgs_all(regions(arg), int(os.environ.get('BLDGS_MINUTES', 120)))
     for sgg in regions(arg):
         if mode == 'vworld':
             run(SEED / sgg / 'dongs.json.gz', lambda: [feat(f, 6, **{k: f['properties'].get(k, '') for k in ('emd_cd', 'full_nm', 'emd_kor_nm')})
@@ -210,18 +244,14 @@ def collect(arg, mode):
         for f in ds:
             emd = f['properties']['emd_cd']
             p10, box = emd + '00', 'BOX({},{},{},{})'.format(*shape(f['geometry']).bounds)
-            if mode == 'vworld':
-                base, ext = SEED / sgg, '.json.gz'
-                jobs = dict(parcels=lambda: [feat(x, pnu=x['properties']['pnu'], jibun=x['properties'].get('jibun', ''))
-                                             for x in vw('LP_PA_CBND_BUBUN', attrFilter=f'pnu:like:{p10}')
-                                             if x['properties']['pnu'].startswith(p10)],
-                            zones=lambda: [feat(x, 6, uname=x['properties'].get('uname', '')) for x in vw('LT_C_UQ111', geomFilter=box)],
-                            owners=lambda: owners(p10),
-                            landuse=lambda: landuse(p10),
-                            prices=lambda: prices(p10))
-            else:
-                base, ext = RAW / sgg, '.json'
-                jobs = dict(bldgs=lambda: bh(sgg, emd[5:] + '00'))
+            base, ext = SEED / sgg, '.json.gz'
+            jobs = dict(parcels=lambda: [feat(x, pnu=x['properties']['pnu'], jibun=x['properties'].get('jibun', ''))
+                                         for x in vw('LP_PA_CBND_BUBUN', attrFilter=f'pnu:like:{p10}')
+                                         if x['properties']['pnu'].startswith(p10)],
+                        zones=lambda: [feat(x, 6, uname=x['properties'].get('uname', '')) for x in vw('LT_C_UQ111', geomFilter=box)],
+                        owners=lambda: owners(p10),
+                        landuse=lambda: landuse(p10),
+                        prices=lambda: prices(p10))
             res = {k: run(base / f'{p10}_{k}{ext}', fn, DAYS[k], VER.get(k)) for k, fn in jobs.items()}
             print(sgg, emd, f['properties'].get('emd_kor_nm', ''), res, flush=True)
         if mode == 'vworld': push(sgg)

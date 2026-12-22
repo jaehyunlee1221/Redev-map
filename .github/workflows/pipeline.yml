@@ -46,6 +46,11 @@ jobs:
         run: python -m pipeline.fetch "$REGION" bldgs 2>&1 | tee fetch.log; exit ${PIPESTATUS[0]}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+      - name: save-bldgs                    # 실거래 단계 전에 한 번 보관 → 뒤에서 끊겨도 건축물대장은 남음
+        if: always()
+        continue-on-error: true
+        run: bash tools/store.sh save
+        env: { GH_TOKEN: '${{ github.token }}' }
       - name: market                        # 모델용: 아파트 실거래·지하철역 (실패해도 지도 빌드는 계속)
         if: inputs.market != 'off'
         continue-on-error: true
