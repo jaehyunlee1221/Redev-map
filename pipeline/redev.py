@@ -378,7 +378,7 @@ def add_notices(feats, loc=None):
         xy = loc.find(n['gu'], n['j'])[0] if loc and n.get('j') else None
         if xy: c = [f['properties'] for f in feats if f['properties'] in c and Point(f['geometry']['coordinates']).distance(Point(xy)) * 1e5 < 600]  # 이름만 비슷한 먼 구역은 뺌
         for p in c:
-            p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'mk', 'd', 'no', 'u') if k in n}
+            p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'mk', 'd', 'no', 'u', 'nw') if k in n}
             if n.get('ar'): p['ba'] = n['ar']  # 고시 면적이 사업 현황 자료보다 정확함
         hit.append(f"{n['m'].split('|')[0]}→{[p['n'] for p in c]}")
     print('고시문 사업성 추정 연결:', hit, flush=True)
@@ -471,9 +471,21 @@ def plus_programs(loc, feats):
                     for k, v in info.items(): p.setdefault(k, v)
                     continue
             if not xy: continue
+            if c == '모아타운' and tree is not None:  # 모아타운 후보였다가 재개발 구역이 된 곳 (같은 대표 지번) → 재개발만 남김
+                j = int(tree.nearest(Point(xy)))
+                if Point(xy).distance(Point(feats[j]['geometry']['coordinates'])) < 5e-6 and '재개발' in feats[j]['properties'].get('t', ''): dup.append(f"{nm}={feats[j]['properties']['n']}"); continue
             p = dict(n=nm, gu=(r.get('SITE_CODE_NM') or '').strip(), c=c, t=cl, s=st or '미상', si=plus_si(st), pd=dt or None,
                      a=(r.get('BSNS_ADDR') or '').strip(), loc=how, ba=round(r.get('BSNS_AREA') or 0) or None, sbw=(r.get('SBW_STT') or '').strip() or None, **info)
             out.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties={k: v for k, v in p.items() if v not in (None, '')}))
+    where = {}  # 신통기획과 정비사업 목록에 같은 곳이 둘 다 있으면(같은 대표 지번) 단계가 앞선 쪽만 남기고 신통 정보를 붙임
+    for f in out:
+        if f['properties']['c'] in ('신통기획', '정비사업'): where.setdefault(tuple(f['geometry']['coordinates']), []).append(f)
+    for L in where.values():
+        st, etc = [f for f in L if f['properties']['c'] == '신통기획'], [f for f in L if f['properties']['c'] == '정비사업']
+        if len(st) == 1 and len(etc) == 1:
+            a, b = st[0]['properties'], etc[0]['properties']
+            b['st'] = f"{a.get('s', '')} {a.get('pd', '')[:7]}".strip(); b.setdefault('ba', a.get('ba')); out.remove(st[0]); dup.append(f"{a['n']}={b['n']}")
+            if b['ba'] is None: b.pop('ba')
     from collections import Counter
     print(f'서울시 통계 마지막 날짜 {last} → 이후 서울플랜+에서 단계 갱신 {len(moved)}곳: {moved[:30]}', flush=True)
     print(f"역세권: 서울시 통계 구역 {sum('yk' in f['properties'] for f in feats)}곳을 역세권 목록에 포함 · 두 출처에 다 있는 곳 {len(dup)}: {dup[:30]}", flush=True)

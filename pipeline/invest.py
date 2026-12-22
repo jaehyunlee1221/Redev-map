@@ -18,7 +18,7 @@ from .features import circle, DEFAULT_AREA
 ORDER = ['zd', 'cm', 'jo', 'sa', 'gc', 'ij', 'cs']  # 구역지정 → 추진위 → 조합 → 사업시행 → 관리처분 → 이주 → 착공
 STAGE_KEY = {0: 'zd', 1: 'cm', 2: 'jo', 3: 'jo', 4: 'sa', 5: 'gc', 6: 'ij', 7: 'cs'}  # 지도 단계(si) → 마지막으로 지난 날짜
 BUILD_Y, PRE_Y = 3.5, 2.5  # 착공→입주, 후보(신통 등)→구역지정
-SMALL_Y = {-1: 6.0, 0: 5.5, 1: 5.0, 2: 4.0, 3: 3.5, 4: 3.0, 7: 2.0}  # 가로주택 등 남은 기간 가정 (조합설립 전후 → 입주)
+SMALL_Y = {-1: 10.0, 0: 9.0, 1: 8.5, 2: 6.5, 3: 5.0, 4: 4.0, 7: 2.0}  # 가로주택 등 남은 기간 가정 (조합설립 전후 → 입주). 2026-12 서울플랜+ 기준 조합설립 추진중 462곳이 중위 4.3년, 조합설립 123곳이 2.8년째 그 단계에 있음
 
 
 def stage_gaps():
@@ -241,7 +241,7 @@ def calc(b, v, u=84):
     of = b.get('of') or {}
     right = a * of.get('r', RATIO) / 100
     val = v.get(f'v{u}') or v['v84']
-    sale = of.get(f's{u}') or val * (MEMA if b['k'] == 'apt' else MEM) / 100
+    sale = of.get(f's{u}') or val / v.get('sm', 1) * (MEMA if b['k'] == 'apt' else MEM) / 100
     total = b['pr'] - right + sale + tax(b['pr'])
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,

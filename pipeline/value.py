@@ -83,6 +83,32 @@ def size_adj(zh, hh, beta):
     return min(max(zh / hh, 1 / 3), 3) ** beta if zh and hh and beta else 1.0
 
 
+def small_table(cs, beta):
+    """100세대 미만 새 단지가 위 방식으로 맞힌 값보다 실제로 얼마나 싸게 팔리는지 → {세대 구간 가운데: 배율}. 표본 15곳 미만이면 보정 안 함"""
+    out = {}
+    for lo, hi, mid in ((1, 50, 35), (50, 100, 70)):
+        e = []
+        for c in cs:
+            if not c['hh'] or not lo <= c['hh'] < hi: continue
+            for b in BANDS:
+                S = pick(c['x'], c['y'], c['hh'], cs, b, c, c['sgg'])[0] if b in c['last'] else []
+                S = [s for s in S if (s[1]['hh'] or 0) >= 100]
+                if len(S) >= 2: e.append(c['last'][b][2] / wgeo([(s['last'][b][2] * size_adj(c['hh'], s['hh'], beta), w) for _, s, w in S]))
+        if len(e) >= 15: out[mid] = min(1.0, round(statistics.median(e), 3))
+        print(f'  {lo}~{hi - 1}세대 신축: 실제 ÷ 추정 중위 {statistics.median(e) if e else 0:.2f} ({len(e)}건)', flush=True)
+    return out
+
+
+def small_adj(zh, tab):
+    """계획 세대수가 100 미만이면 할인 배율 (구간 사이는 로그로 이어 붙임), 120세대부터 1"""
+    if not zh or not tab: return 1.0
+    P = sorted(tab.items()) + [(120, 1.0)]
+    if zh <= P[0][0]: return P[0][1]
+    for (a, x), (b, y) in zip(P, P[1:]):
+        if zh <= b: return round(x + (y - x) * math.log(zh / a) / math.log(b / a), 3)
+    return 1.0
+
+
 TIERS = ((300, 3000), (300, 4000), (150, 3000))  # (최소 세대수, 반경 m): 위에서부터 3곳 이상 되는 조건을 씀
 TOP = 6
 
@@ -136,6 +162,7 @@ def main():
     beta, nb = size_beta(cs)
     bt = backtest(cs, beta)
     print('검증(300세대+ 단지를 숨기고 84㎡ 맞히기):', bt, flush=True)
+    tab = small_table(cs, beta)
     zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']
     out, tc, code = {}, defaultdict(int), {g: p10[:5] for (g, _), p10 in loc.dong.items()}
     for i, f in enumerate(zs):
@@ -146,9 +173,10 @@ def main():
         S, tier = pick(x, y, zh, cs, sgg=sgg)
         if not S: continue
         tc[tier] += 1
-        adj = lambda c: size_adj(zh, c['hh'], beta)
+        sm = small_adj(zh, tab)
+        adj = lambda c: size_adj(zh, c['hh'], beta) * (sm if (c['hh'] or 0) >= 100 else 1)  # 소단지끼리 비교할 때는 이미 싸므로 안 깎음
         ppm0, ppm = (wgeo([(c['ppm'] * (adj(c) if a else 1), w) for _, c, w in S]) for a in (0, 1))
-        o = dict(ppm=round(ppm), n=len(S), hh=zh, hest=0 if (pr.get('bh') or pr.get('pu')) else 1, adj=round(ppm / ppm0 - 1, 3), q=tier)
+        o = dict(ppm=round(ppm), n=len(S), hh=zh, hest=0 if (pr.get('bh') or pr.get('pu')) else 1, adj=round(ppm / ppm0 - 1, 3), q=tier, **({'sm': sm} if sm < 1 else {}))
         for b in BANDS:
             L, _ = pick(x, y, zh, cs, b, sgg=sgg)
             if L:
