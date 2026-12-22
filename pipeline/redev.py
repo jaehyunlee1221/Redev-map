@@ -376,7 +376,7 @@ def add_notices(feats, loc=None):
         if xy: c = [f['properties'] for f in feats if f['properties'] in c and Point(f['geometry']['coordinates']).distance(Point(xy)) * 1e5 < 600]  # 이름만 비슷한 먼 구역은 뺌
         for p in c:
             p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'mk', 'd', 'no', 'u') if k in n}
-            if n.get('ar') and not p.get('ba'): p['ba'] = n['ar']
+            if n.get('ar'): p['ba'] = n['ar']  # 고시 면적이 사업 현황 자료보다 정확함
         hit.append(f"{n['m'].split('|')[0]}→{[p['n'] for p in c]}")
     print('고시문 사업성 추정 연결:', hit, flush=True)
 
