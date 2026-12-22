@@ -7,7 +7,7 @@ import requests
 from shapely.geometry import shape, mapping, Point
 from shapely.ops import unary_union
 from shapely import STRtree, set_precision
-from .common import OUT, RAW, rd, regions
+from .common import OUT, RAW, ROOT, rd, regions
 
 URL = 'http://openapi.seoul.go.kr:8088/{key}/json/TbSeoulRedevStatus/{a}/{b}/'
 STAGES = ('구역지정', '추진위', '조합설립', '건축심의', '사업시행', '관리처분', '이주', '착공', '준공')
@@ -179,6 +179,56 @@ def zone_polys(feats, ps, areas=None, label='정비구역', near=1e-3):
     return out, rep
 
 
+def add_dosim(pp, feats, loc):
+    """도심복합지구 경계마다 사업 점을 만듦. 이름·단계·세대수는 data/dosim.json(보도자료 정리)에서 400m 안 가장 가까운 것"""
+    from .features import m_per_deg
+    sites = json.loads((ROOT / 'data' / 'dosim.json').read_text(encoding='utf-8'))['sites']
+    dp = OUT / 'dongs.geojson'
+    ds = [(f['properties']['n'].split(), shape(f['geometry'])) for f in json.loads(dp.read_text(encoding='utf-8'))['features']] if dp.exists() else []
+    geo = [shape(f['geometry']) for f in pp]
+    own = {}  # 경계 번호 → 사업. 한 사업은 가장 가까운(400m 안) 경계 하나에만
+    for s in sites:
+        q = Point(s['x'], s['y'])
+        k = min(range(len(geo)), key=lambda k: geo[k].distance(q), default=None)
+        if k is not None and geo[k].distance(q) * 111000 < 400: own.setdefault(k, s)
+    hit = 0
+    for k, (f, g) in enumerate(zip(pp, geo)):
+        c = g.representative_point()
+        kx, ky = m_per_deg(c.y)
+        ar = g.area * kx * ky
+        if ar < 2000: f['properties']['c'] = KIND_LABEL['도심복합']; continue  # 자투리 필지
+        nm = next((n for n, d in ds if d.contains(c)), ['', ''])
+        s = own.get(k)
+        p = dict(n=s['n'] if s else f'{nm[-1]} 도심복합지구', gu=nm[-2] if len(nm) > 1 else '', c='도심복합', t='도심 공공주택 복합사업', s=s['s'] if s else '단계 확인 필요',
+                 si=s['si'] if s else 0, ba=round(ar), a=' '.join(nm[1:]), loc='경계')
+        if s: p.update({k: v for k, v in dict(bh=s['hh'], pd=s['d'], cp=s['cp'], ok=s['ok'], url=s['u']).items() if v}); hit += 1
+        f['properties'].update(n=p['n'], s=p['s'], si=p['si'], gu=p['gu'], c='도심복합', zi=len(feats))
+        feats.append(dict(type='Feature', geometry=dict(type='Point', coordinates=[round(c.x, 6), round(c.y, 6)]), properties=p))
+    print(f'  도심복합지구 {len(pp)}개 경계 → 사업 점 (단계·세대수 확인 {hit})', flush=True)
+
+
+def check_polys(polys, feats, n0, areas):
+    """찾은 경계가 고시 면적과 크게 다르면(0.4배 미만·2.5배 초과) 같은 면적의 추정 원으로 바꾸고,
+    고시 면적을 모르는데 계획 세대 밀도가 말이 안 되면(ha당 60 미만·1,500 초과) sus=1 '경계 의심' 표시 → 바꾼 이름 목록"""
+    from .released import norm
+    from .features import circle, m_per_deg
+    fixed, sus = [], []
+    for f in polys:
+        i = f['properties'].get('zi')
+        if i is None: continue
+        pr, g = feats[i]['properties'], shape(f['geometry'])
+        kx, ky = m_per_deg(g.centroid.y)
+        ar = g.area * kx * ky
+        a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
+        if a and not 0.4 <= ar / a <= 2.5:
+            f['geometry'] = mapping(set_precision(circle(*feats[i]['geometry']['coordinates'], a, 8), 1e-6)); f['properties']['approx'] = 1
+            fixed.append(f"{pr.get('n')} {ar / 1e4:.1f}→{a / 1e4:.1f}ha")
+        elif not a and (pr.get('bh') or 0) >= 100 and not 60 <= pr['bh'] / (ar / 1e4) <= 1500:
+            f['properties']['sus'] = 1; sus.append(f"{pr.get('n')} {ar / 1e4:.1f}ha {pr['bh']}세대")
+    print(f'경계 점검: 고시 면적과 달라 추정 원으로 바꿈 {len(fixed)}곳 {fixed[:20]} · 의심 표시 {len(sus)}곳 {sus[:20]}', flush=True)
+    return fixed
+
+
 # 서울플랜+ 사업 현황 (정비사업·소규모정비·역세권) → 서울시 정비사업 통계에 없는 사업 유형(신통기획, 모아타운, 가로주택, 역세권 활성화 등)
 PLUS = ('vnBsnsNmtn', 'vnBsnsSmalNmtn', 'vnBsnsSttAr')
 CAT = {'신속통합기획': '신통기획', '모아타운': '모아타운', '가로주택정비사업': '가로주택', '소규모재건축사업': '소규모재건축', '소규모재개발사업': '소규모재개발',
@@ -280,18 +330,20 @@ def main():
         pp, rp = zone_polys(sub, ps.get(kd, []), ar, label=KIND_LABEL[kd], near=5e-4)
         for f in pp:
             if 'zi' in f['properties']: f['properties']['zi'] = idx[f['properties']['zi']]
-            else: f['properties']['c'] = KIND_LABEL[kd]
+            elif kd != '도심복합': f['properties']['c'] = KIND_LABEL[kd]
+        if kd == '도심복합': add_dosim(pp, feats, loc)
         polys += pp
         print(f'  {KIND_LABEL[kd]} 경계 {len(pp)}개 (사업과 매칭 {len(rp)}개)', flush=True)
+    from .features import circle, zone_areas as _za
+    fixed = check_polys(polys, feats, n0, _za())
     # 경계가 없는 사업(신통 대상지·초기 구역 등): 면적을 알면 같은 면적의 원을 '추정 범위'로 (approx=1, 지도에 점선·연하게)
-    from .features import circle
     has = {f['properties']['zi'] for f in polys if 'zi' in f['properties']}
     areas, napx = zone_areas(), 0
     for i, f in enumerate(feats):
         pr = f['properties']
         a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
         if i in has or not a or (pr.get('si', -1) >= 7): continue  # 착공 이후는 이미 공사장
-        g = circle(*f['geometry']['coordinates'], a)
+        g = circle(*f['geometry']['coordinates'], a, 8)
         polys.append(dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)),
                           properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1}))
         napx += 1

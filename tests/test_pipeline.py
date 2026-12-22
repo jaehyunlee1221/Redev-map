@@ -326,7 +326,7 @@ def test_check(tmp_path):
     from pipeline.check import problems
     w = lambda n, d: (tmp_path / n).write_text(json.dumps(d))
     w('dongs.geojson', dict(features=[dict(properties=dict(nb=0 if i == 0 else 5)) for i in range(20)]))
-    for n in ('zones', 'zonepoly'): w(f'{n}.geojson', dict(features=[0] * 600))
+    for n in ('zones', 'zonepoly'): w(f'{n}.geojson', dict(features=[0] * 1600))
     for n in ('zvalue', 'zinvest', 'zscore'): w(f'{n}.json', dict(z={str(i): 0 for i in range(600)}))
     w('version.json', dict(v='1'))
     assert len(problems(tmp_path)) == 1 and 'pmtiles' in problems(tmp_path)[0]      # 12/6처럼 타일이 빠진 경우
@@ -416,3 +416,96 @@ def test_bh_resume(tmp_path, monkeypatch):
     def lim(*a): raise fetch.Stop('LIMIT')
     monkeypatch.setattr(fetch, 'UNTIL', float('inf')); monkeypatch.setattr(fetch, 'bh_page', lim)
     assert fails(fetch.Stop) and fetch.UNTIL == 0
+
+
+def test_units_floor():
+    from pipeline.metrics import units_floor
+    assert units_floor(dict(mainPurpsCdNm='공동주택', hhldCnt='8', grndFlrCnt='4')) == 2 and units_floor(dict(mainPurpsCdNm='공동주택', hhldCnt='9', grndFlrCnt='4')) == 3
+    assert units_floor(dict(mainPurpsCdNm='단독주택', hhldCnt='5', grndFlrCnt='2')) == 1 and units_floor(dict(mainPurpsCdNm='공동주택')) == 1
+
+
+def test_discover(tmp_path, monkeypatch):
+    """노후 밀집 블록은 찾고, 이미 구역인 곳·신축 동네는 빼고, 골목으로 나뉜 필지는 한 블록으로"""
+    from pipeline import discover, features, score
+    s, gap = 0.0001, 0.00004
+    def block(x0, y0, tag, old):  # 필지 12×12개 (약 9m×11m = 100㎡), 골목 4m
+        P, G = [], []
+        for i in range(12):
+            for j in range(12):
+                x, y = x0 + i * (s + gap), y0 + j * (s + gap); pnu = f'1129010100{tag}{i:04d}{j:04d}'
+                P.append(dict(p=pnu, j=f'{tag}{i}-{j}대', z='제2종일반주거지역', jm='대', ar=88, nb=1, no=old, hd=1, nn=0, ol=1, va=100, hh=1, cx=x + s / 2, cy=y + s / 2))
+                G.append(dict(properties=dict(pnu=pnu), geometry=sq(x, y, s)))
+        return P, G
+    A, B_, C = block(127.0, 37.6, 1, 1), block(127.01, 37.6, 2, 1), block(127.02, 37.6, 3, 0)
+    (tmp_path / 'p').mkdir()
+    (tmp_path / 'p' / '1129010100.json').write_text(json.dumps(A[0] + B_[0] + C[0]))
+    w = lambda n, d: (tmp_path / n).write_text(json.dumps(d))
+    w('zonepoly.geojson', dict(features=[dict(geometry=sq(127.009, 37.599, 0.004))]))
+    w('dongs.geojson', dict(features=[dict(properties=dict(c='1129010100', n='서울특별시 성북구 성북동'))]))
+    w('released.json', [dict(n='옛구역', x=127.0008, y=37.6008, rd='2017-01-01')])
+    monkeypatch.setattr(discover, 'OUT', tmp_path); monkeypatch.setattr(discover, 'RAW', tmp_path); monkeypatch.setattr(discover, 'regions', lambda a: ['11290'])
+    monkeypatch.setattr(discover, 'rd', lambda g, n: [dict(properties=dict(emd_cd='11290101'))] if n == 'dongs.json' else A[1] + B_[1] + C[1])
+    discover.main()
+    fs = json.loads((tmp_path / 'cands.geojson').read_text())['features']
+    assert len(fs) == 1
+    p = fs[0]['properties']
+    assert p['nb'] == 144 and p['r'] == 1 and p['gu'] == '성북구' and '옛구역' in p['rel'] and 1.5 < p['ha'] < 4
+
+
+def test_changes(tmp_path, monkeypatch):
+    from pipeline import changes
+    monkeypatch.setattr(changes, 'OUT', tmp_path); monkeypatch.setattr(changes, 'RAW', tmp_path)
+    def run(zs, rel=()):
+        (tmp_path / 'zones.geojson').write_text(json.dumps(dict(features=[dict(geometry=dict(coordinates=[127, 37.5]), properties=z) for z in zs])))
+        (tmp_path / 'released.json').write_text(json.dumps([dict(n=n, gu='성북구', x=1, y=2) for n in rel]))
+        changes.main(); return json.loads((tmp_path / 'changes.json').read_text())['log']
+    Zs = [dict(n=f'구역{i}', gu='성북구', s='추진위', si=1) for i in range(20)]
+    assert run(Zs, ['가']) == []
+    Zs[0] = dict(Zs[0], s='조합설립', si=2, bx='x')
+    log = run(Zs[:19] + [dict(n='새구역', gu='중구', s='구역지정', si=0)], ['가', '나'])
+    assert {(c['t'], c['n']) for c in log} == {('단계', '구역0'), ('신규', '새구역'), ('빠짐', '구역19'), ('해제', '나')}
+    assert next(c for c in log if c['t'] == '단계') | dict(d='') == dict(d='', t='단계', gu='성북구', c='', n='구역0', x=127, y=37.5, fr='추진위', to='조합설립', up=1, bx=1)
+    assert run(Zs[:5], ['가', '나']) == log and run(Zs[:19] + [dict(n='새구역', gu='중구', s='구역지정', si=0)], ['가', '나']) == log  # 자료가 뭉텅이로 빠지면 비교 안 함
+
+
+def test_check_polys():
+    from pipeline.redev import check_polys
+    mk = lambda n, **k: dict(geometry=dict(coordinates=[127.0, 37.5]), properties=dict(n=n, **k))
+    poly = lambda i, s: dict(geometry=sq(127.0, 37.5, s), properties=dict(zi=i))
+    fs = [mk('큰곳', ba=10000), mk('맞는곳', ba=10000), mk('모름', bh=2000)]
+    ps = [poly(0, 0.004), poly(1, 0.001), poly(2, 0.0002)]   # 약 15.6ha / 1ha / 0.04ha
+    assert len(check_polys(ps, fs, 0, {})) == 1
+    assert ps[0]['properties']['approx'] == 1 and 'approx' not in ps[1]['properties'] and ps[2]['properties']['sus'] == 1
+
+
+def test_pick_comps():
+    """바로 옆 소단지보다 규모가 비슷한 큰 단지를, 강 건너는 빼고"""
+    from pipeline.value import pick, backtest, north
+    mk = lambda n, x, y, hh, p: dict(n=n, x=x, y=y, hh=hh, sgg='11290', ppm=p / 84, last={84: (202611, 1, p)})
+    big = [mk(f'큰{i}', 127.02 + .004 * i, 37.60, 900 + 50 * i, 150000) for i in range(4)]
+    tiny = [mk(f'작은{i}', 127.0101, 37.60, 40, 80000) for i in range(5)]
+    S, t = pick(127.01, 37.60, 1000, big + tiny, 84)
+    assert t == 0 and {c['n'] for _, c, _ in S} == {'큰0', '큰1', '큰2', '큰3'}
+    assert pick(127.01, 37.60, 1000, tiny, 84)[1] == 9                      # 큰 단지가 없으면 부족 표시
+    assert north(126.99, 37.53) and not north(127.03, 37.49) and north(126.83, 37.59) and not north(127.10, 37.51)
+    cross = [mk(f'강남{i}', 127.01, 37.515, 900, 300000) for i in range(4)]
+    assert not pick(127.01, 37.535, 1000, cross, 84)[0]
+    b = backtest(big + tiny + [mk('기준', 127.0101, 37.6001, 1000, 150000)], 0)
+    assert b['지금']['mape'] < b['예전']['mape']
+
+
+def test_special_rules(tmp_path, monkeypatch):
+    from pipeline import redev, special
+    from pipeline.rules import blocked, caution
+    from pipeline.invest import remain_years
+    p = dict(c='도심복합', si=5, ok=1); q = dict(c='도심복합', si=0, cp=2099)
+    assert blocked(p, '11380') and not caution(p) and not blocked(q, '11380') and '무주택' in caution(q) and remain_years(q, {}) > 50
+    assert blocked(dict(c='역세권장기전세', t='장기전세주택', si=5), '11440') and not blocked(dict(c='역세권장기전세', t='장기전세주택', si=4), '11440')
+    # 경계 → 사업 점 (이름은 가까운 것만)
+    monkeypatch.setattr(redev, 'OUT', tmp_path)
+    pp = [dict(geometry=sq(127.0136, 37.5525, 0.001), properties=dict(n='x')), dict(geometry=sq(127.10, 37.70, 0.001), properties=dict(n='x'))]
+    fs = [None]
+    redev.add_dosim(pp, fs, None)
+    assert fs[1]['properties']['n'] == '약수역' and fs[1]['properties']['bh'] == 1616 and '확인' in fs[2]['properties']['s'] and pp[0]['properties']['zi'] == 1
+    S = {s[0]: s[2] for s in special.signals(dict(c='역세권장기전세', s='사전검토', si=-1), dict(ha=1.2, r=.65, st=300, per=.8))}
+    assert S == {'사업 단계': 0, '구역 면적': 2, '역 거리': 1, '노후도': 1, '소유자 1명당 분양 물량': 0}

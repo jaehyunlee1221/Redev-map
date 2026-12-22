@@ -29,11 +29,17 @@ def num(v):
     except ValueError: return 0.0
 
 
+def units_floor(b):
+    """호수밀도용 동수: 공동주택은 세대가 가장 많은 층의 세대수를 동수로 셈 (서울시 도시정비 조례 2조 5호) → 세대수 ÷ 지상층수로 근사, 나머지는 1동"""
+    h, f = max(num(b.get('hhldCnt')), num(b.get('hoCnt'))), num(b.get('grndFlrCnt'))
+    return max(1, -int(-h // f)) if '공동주택' in (b.get('mainPurpsCdNm') or '') and h and f else 1
+
+
 def agg_bldgs(bs):  # 주건축물만
     m = [b for b in bs if str(b.get('mainAtchGbCd', '0')) == '0']
     old = [is_old(b) for b in m]
     ys = [y for y in map(year, (b.get('useAprDay') for b in m)) if y]
-    return dict(nb=len(m), no=sum(o is True for o in old), nu=sum(o is None for o in old),
+    return dict(nb=len(m), hd=sum(map(units_floor, m)), no=sum(o is True for o in old), nu=sum(o is None for o in old),
                 nn=sum(YEAR - y < R['new_years'] for y in ys),
                 ta=round(sum(num(b.get('totArea')) for b in m)),
                 va=round(sum(num(b.get('vlRatEstmTotArea')) or num(b.get('totArea')) for b in m)),  # 용적률 산정 연면적

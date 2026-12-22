@@ -3,8 +3,8 @@
   - 단지 위치: 실거래의 법정동·지번 → 필지 대표점 (redev.Locator)
   - 단지 규모(세대수): 건축물대장(그 지번의 동별 세대수 합). 같은 구 안에서 세대수가 클수록 ㎡당 시세가 얼마나 높은지(탄력성 β)를 추정
   - 같은 전용면적 기준: 단지마다 전용 59㎡형(55~64㎡)·84㎡형(80~89㎡)의 '가장 최근' 거래가
-  - 구역별: 2km 안에서 그 평형 거래가 있는 가까운 신축 단지 최대 5곳을 거리 역가중 평균 → 구역 계획 세대수로 규모 보정
-    (그 평형 거래가 없으면 ㎡당 중위 × 면적으로 대신)
+  - 비교 단지: 가까운 순이 아니라 세대수를 먼저 봄 (pick 참고). 한강 건너 제외, 거리·규모 유사도로 가중 → 규모 보정
+    (그 평형 거래가 없으면 ㎡당 중위 × 면적으로 대신). 단지를 하나씩 숨기고 맞혀 보는 검증 오차를 로그와 화면에 표시
   python -m pipeline.value  → site/data/zvalue.json {meta, z: {구역 index: {v59, v84, ppm, n, comps: [[단지, 거리m, 준공, 84 최근가, 84 거래월, 세대, 59 최근가, 59 거래월]]}}}"""
 import json, math, statistics
 from collections import defaultdict
@@ -67,50 +67,97 @@ def size_beta(cs):
     return min(max(b, 0.0), 0.2), len(xs)
 
 
+HAN = [(126.80, 37.585), (126.85, 37.567), (126.90, 37.545), (126.93, 37.533), (126.96, 37.516), (126.985, 37.512), (127.01, 37.528),
+       (127.03, 37.537), (127.06, 37.527), (127.09, 37.522), (127.11, 37.535), (127.13, 37.553), (127.18, 37.573)]  # 한강 중심선 근사
+
+
+def north(x, y):  # 한강 북쪽인지 (강 건너 단지는 가까워도 시세권이 다름)
+    if x <= HAN[0][0]: return y > HAN[0][1]
+    for (x1, y1), (x2, y2) in zip(HAN, HAN[1:]):
+        if x <= x2: return y > y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+    return y > HAN[-1][1]
+
+
 def size_adj(zh, hh, beta):
     """단지 규모 보정 배율 (구역 계획 세대 vs 비교 단지). 세대수 차이는 3배까지만 반영 → β 0.2에서 최대 ±25% 정도"""
     return min(max(zh / hh, 1 / 3), 3) ** beta if zh and hh and beta else 1.0
+
+
+TIERS = ((500, 3000), (300, 3000), (300, 4000), (150, 3000))  # (최소 세대수, 반경 m): 위에서부터 3곳 이상 되는 조건을 씀
+TOP = 6
+
+
+def pick(x, y, zh, cs, band=None, skip=None):
+    """비교 단지 고르기 → ([(거리, 단지, 가중치)], 조건 번호). 가깝다는 이유로 소단지를 쓰지 않음
+      - 강 건너는 제외. 최소 세대수를 먼저 맞추고, 구역 계획이 300세대 미만이면 작은 단지(100세대~)부터
+      - 가중치 = 거리(1km까지는 같음) × 규모 유사도(로그 세대수 차이)
+    조건을 못 채우면 2km 안 아무 신축으로 하고 조건 번호 9 (화면에 '비교 단지 부족')"""
+    kx, ky = M2(y)
+    side = north(x, y)
+    L = [(math.hypot((c['x'] - x) * kx, (c['y'] - y) * ky), c) for c in cs if c is not skip and (band is None or band in c['last']) and north(c['x'], c['y']) == side]
+    ref = min(max(zh or 1000, 100), 3000)
+    w = lambda d, c: 1 / max(d, 1000) * math.exp(-(math.log(ref / max(c['hh'] or 50, 20)) ** 2) / 2)
+    tiers = ((100, 2000),) + TIERS if zh and zh < 300 else TIERS if (zh or 1000) >= 500 else TIERS[1:]
+    for t, (hmin, dmax) in enumerate(tiers):
+        S = [(d, c, w(d, c)) for d, c in L if (c['hh'] or 0) >= hmin and d <= dmax]
+        if len(S) >= 3: return sorted(S, key=lambda s: -s[2])[:TOP], t
+    S = [(d, c, w(d, c)) for d, c in L if d <= 2000]
+    return sorted(S, key=lambda s: -s[2])[:TOP], 9
+
+
+def pick_old(x, y, cs, band, skip=None):  # 예전 방식 (2km 안 가장 가까운 5곳) — 검증 비교용
+    kx, ky = M2(y)
+    L = sorted(((math.hypot((c['x'] - x) * kx, (c['y'] - y) * ky), c) for c in cs if c is not skip and band in c['last']), key=lambda t: t[0])
+    return [(d, c, 1 / max(d, 200)) for d, c in L if d <= 2000][:5]
+
+
+def backtest(cs, beta, b=84):
+    """300세대 이상 신축 단지를 하나씩 숨기고 나머지로 84㎡ 가격을 맞혀 봄 → 오차 (예전 방식 vs 지금 방식)"""
+    T = [c for c in cs if (c['hh'] or 0) >= 300 and b in c['last']]
+    e = {'예전': [], '지금': []}
+    est = lambda S, zh: sum(w * c['last'][b][2] * size_adj(zh, c['hh'], beta) for _, c, w in S) / sum(w for *_, w in S)
+    for c in T:
+        o, n = pick_old(c['x'], c['y'], cs, b, c), pick(c['x'], c['y'], c['hh'], cs, b, c)[0]
+        if not o or not n: continue
+        for k, S in (('예전', o), ('지금', n)): e[k].append(est(S, c['hh']) / c['last'][b][2] - 1)
+    q = lambda v: dict(n=len(v), mape=round(statistics.median(abs(x) for x in v), 3), bias=round(statistics.median(v), 3), over20=round(sum(abs(x) > .2 for x in v) / len(v), 3))
+    return {k: q(v) for k, v in e.items() if v}
 
 
 def main():
     loc = Locator()
     cs = complexes(loc)
     beta, nb = size_beta(cs)
+    bt = backtest(cs, beta)
+    print('검증(300세대+ 단지를 숨기고 84㎡ 맞히기):', bt, flush=True)
     zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']
-    out = {}
+    out, tc = {}, defaultdict(int)
     for i, f in enumerate(zs):
         x, y = f['geometry']['coordinates']
         pr = f['properties']
         zh = pr.get('bh') or pr.get('pu') or (round(pr['ba'] * 2.5 * 0.8 / 95) if pr.get('ba') else None)  # 계획 세대 (없으면 면적×용적률 250%로 추정)
-        kx, ky = M2(y)
-        near = sorted(((math.hypot((c['x'] - x) * kx, (c['y'] - y) * ky), c) for c in cs), key=lambda t: t[0])
-        near = [(d, c) for d, c in near if d <= 2000]
-        if not near: continue
-        if zh and zh >= 300:  # 큰 구역은 100세대 넘는 단지끼리 비교 (나홀로 아파트에 규모 보정을 크게 곱하지 않게). 3곳이 안 되면 그대로
-            big = [(d, c) for d, c in near if (c['hh'] or 0) >= 100]
-            if len(big) >= 3: near = big
+        S, tier = pick(x, y, zh, cs)
+        if not S: continue
+        tc[tier] += 1
         adj = lambda c: size_adj(zh, c['hh'], beta)
-        wavg = lambda L, f: sum(f(c) / max(d, 200) for d, c in L) / sum(1 / max(d, 200) for d, _ in L)  # 200m 안은 같은 가중
-        top = near[:5]
-        ppm0 = wavg(top, lambda c: c['ppm'])
-        ppm = wavg(top, lambda c: c['ppm'] * adj(c))
-        o = dict(ppm=round(ppm), n=len(top), hh=zh, hest=0 if (pr.get('bh') or pr.get('pu')) else 1, adj=round(ppm / ppm0 - 1, 3))
+        ppm0, ppm = (sum(w * c['ppm'] * (adj(c) if a else 1) for _, c, w in S) / sum(w for *_, w in S) for a in (0, 1))
+        o = dict(ppm=round(ppm), n=len(S), hh=zh, hest=0 if (pr.get('bh') or pr.get('pu')) else 1, adj=round(ppm / ppm0 - 1, 3), q=tier)
         for b in BANDS:
-            L = [(d, c) for d, c in near if b in c['last']][:5]
+            L, _ = pick(x, y, zh, cs, b)
             if L:
-                o[f'v{b}'] = round(wavg(L, lambda c: c['last'][b][2] * adj(c)) / 100) * 100
+                o[f'v{b}'] = round(sum(w * c['last'][b][2] * adj(c) for _, c, w in L) / sum(w for *_, w in L) / 100) * 100
                 o[f'n{b}'] = len(L)
+                S += [t for t in L if not any(t[1] is u[1] for u in S)]
             else:
                 o[f'v{b}'] = round(ppm * b / 100) * 100; o[f'n{b}'] = 0  # 그 평형 거래가 없으면 ㎡당 중위로
-        show = sorted({id(c): (d, c) for d, c in top[:3] + [(d, c) for d, c in near if 84 in c['last']][:2]}.values(), key=lambda t: t[0])
         lp = lambda c, b: list(c['last'][b][::2]) if b in c['last'] else [None, None]  # [연월, 금액]
-        o['comps'] = [[c['n'], round(d), c['by'], lp(c, 84)[1], lp(c, 84)[0], c['hh'], lp(c, 59)[1], lp(c, 59)[0]] for d, c in show]
+        # [단지, 거리, 준공, 84 최근가, 84 월, 세대, 59 최근가, 59 월, 가중치, 규모 보정] — 지도에서 단지를 빼고 다시 계산할 수 있게
+        o['comps'] = [[c['n'], round(d), c['by'], lp(c, 84)[1], lp(c, 84)[0], c['hh'], lp(c, 59)[1], lp(c, 59)[0], round(w * 1e6), round(adj(c), 3)] for d, c, w in sorted(S, key=lambda t: -t[2])]
         out[str(i)] = o
-    meta = dict(basis='반경 2km 안 준공 10년 이내 아파트의 같은 평형(전용 59㎡형 55~64㎡, 84㎡형 80~89㎡) 가장 최근 매매가(24개월 안), 가까운 5곳 거리 역가중, 단지 규모 보정',
-                n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()))
+    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300~500세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 가장 최근 매매가(24개월 안). 거리와 규모 유사도로 가중',
+                n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()), bt=bt.get('지금'))
     (OUT / 'zvalue.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    print(f'신축 비교 단지 {len(cs)}곳 (세대수 확인 {sum(1 for c in cs if c["hh"])}) · 단지 규모 탄력성 β={beta:.3f} (단지 {nb}곳, 세대수 2배 → ㎡당 {2 ** beta - 1:+.1%}) → 구역 {len(out)}/{len(zs)}곳 완공 가치 추정', flush=True)
-    print(f"  같은 평형 최근 거래로 계산: 84㎡ {sum(1 for v in out.values() if v['n84'])}곳 · 59㎡ {sum(1 for v in out.values() if v['n59'])}곳 (나머지는 ㎡당 중위 환산)", flush=True)
+    print(f'신축 비교 단지 {len(cs)}곳 (세대수 확인 {sum(1 for c in cs if c["hh"])}, 300세대+ {sum(1 for c in cs if (c["hh"] or 0) >= 300)}) · β={beta:.3f} (단지 {nb}곳) → 구역 {len(out)}/{len(zs)}곳 · 조건별 {dict(tc)} (9=비교 단지 부족)', flush=True)
     vs = sorted(v['v84'] for v in out.values())
     if vs: print(f"  84㎡ 중위 {vs[len(vs) // 2] / 1e4:.1f}억 (10% {vs[len(vs) // 10] / 1e4:.1f}억 ~ 90% {vs[len(vs) * 9 // 10] / 1e4:.1f}억)", flush=True)
 

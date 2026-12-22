@@ -183,10 +183,10 @@ def cost_m2(y):  # 연면적 ㎡당 공사비(원) 근사: 2015년 160만원 × 
     return 1.6e6 * v / 100
 
 
-def circle(x, y, area_m2):  # 면적이 같은 원 (위경도 비율 보정)
+def circle(x, y, area_m2, seg=32):  # 면적이 같은 원 (위경도 비율 보정). 지도에 보낼 때는 seg를 줄여 용량 절약
     r = math.sqrt(max(area_m2, 1000) / math.pi)
     kx, ky = m_per_deg(y)
-    return scale(Point(x, y).buffer(r / kx, 32), 1, kx / ky, origin=(x, y))
+    return scale(Point(x, y).buffer(r / kx, seg), 1, kx / ky, origin=(x, y))
 
 
 def ty(s):
@@ -254,6 +254,10 @@ def main():
             if not a: a, src = DEFAULT_AREA, '기본값'  # 면적도 모르면 정비구역 중위 면적으로 (등급은 매기되 참고)
         f = features(P, circle(x, y, a), ref)  # 해제구역과 같은 방식(원) → 비교용
         if f: rows.append(dict(kind='active_c', id=i, name=pr.get('n'), ref=ref, area_src=src, ty=ty(pr.get('t')), **meta, **f))
+    if (OUT / 'cands.geojson').exists():  # 구역 밖에서 찾은 요건 충족 블록 (pipeline.discover) → 지금 지정된다고 보고 같은 변수
+        for c in json.loads((OUT / 'cands.geojson').read_text(encoding='utf-8'))['features']:
+            f = features(P, shape(c['geometry']), YEAR)
+            if f: rows.append(dict(kind='cand', id=f"c{c['properties']['i']}", name=c['properties']['n'], ref=YEAR, ty='주택정비형', **f))
     rel = RAW / 'released.json'  # 해제구역 (pipeline.released: 서울시 정비구역 결정고시 이력의 폐지·실효)
     if rel.exists():
         for r in json.loads(rel.read_text(encoding='utf-8')):

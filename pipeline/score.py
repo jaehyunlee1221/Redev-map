@@ -118,17 +118,25 @@ def main():
     score, contrib = fit(tr[cols].astype(float), tr.y.values.astype(int))
     Xa = a[cols].astype(float)
     rank = score(Xa).groupby(a.ty).rank(pct=True)  # 재개발은 재개발끼리, 재건축은 재건축끼리 (섞으면 재건축이 상위를 다 차지)
-    c = contrib(Xa)
-    c = c - c.groupby(a.ty).transform('mean')  # 상대 등급이므로 사유도 '같은 유형 초기 구역 평균과 비교해' 무엇이 등급을 올리고 내렸는지
+    raw = contrib(Xa)
+    c = raw - raw.groupby(a.ty).transform('mean')  # 상대 등급이므로 사유도 '같은 유형 초기 구역 평균과 비교해' 무엇이 등급을 올리고 내렸는지
+    why = lambda v, r: [f'{LABEL[j][0]} {LABEL[j][1](r[j])}' for j in v.index][:3]
     out = {}
     for k, r in a.iterrows():
         s = c.loc[k].where(r[cols].notna()).dropna().sort_values()
-        why = lambda v: [f'{LABEL[j][0]} {LABEL[j][1](r[j])}' for j in v.index][:3]
-        out[str(int(r.id))] = dict(g=min(int(rank[k] * 5) + 1, 5), p=round(float(rank[k]), 3), up=why(s[s > 0.05][::-1]), dn=why(s[s < -0.05]))
+        out[str(int(r.id))] = dict(g=min(int(rank[k] * 5) + 1, 5), p=round(float(rank[k]), 3), up=why(s[s > 0.05][::-1], r), dn=why(s[s < -0.05], r))
+    cd, cand = d[d.kind == 'cand'], {}  # 구역 밖 요건 충족 블록: 지금 초기 재개발 구역들 사이에 놓으면 몇 번째인지
+    re_ = a.ty == '주택정비형'
+    if len(cd) and re_.any():
+        Xc, base = cd[cols].astype(float), np.sort(score(Xa[re_]).values)
+        pos, cc = np.searchsorted(base, score(Xc).values) / len(base), contrib(Xc) - raw[re_].mean()
+        for (k, r), p in zip(cd.iterrows(), pos):
+            s = cc.loc[k].where(r[cols].notna()).dropna().sort_values()
+            cand[r.id] = dict(g=min(int(p * 5) + 1, 5), p=round(float(p), 3), up=why(s[s > 0.05][::-1], r), dn=why(s[s < -0.05], r))
     meta = dict(model='로지스틱 회귀', target='사업시행 단계 도달 vs 해제 (지정 2003~2015)', n_scored=len(out), auc=auc, auc_sd=sd, auc_ty=by, n_ty={t: int((a.ty == t).sum()) for t in TYPES},
                 n_bad=int(tr.y.sum()), n_good=int((1 - tr.y).sum()))
     own = {str(int(r.id)): [int(r.owners or 0), int(r.owners_hi or 0)] for r in d[d.kind == 'active'].itertuples() if r.owners}  # 경계 안 추정 토지등소유자 (팝업: 분양분과 비교)
-    (OUT / 'zscore.json').write_text(json.dumps(dict(meta=meta, z=out, own=own), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    (OUT / 'zscore.json').write_text(json.dumps(dict(meta=meta, z=out, own=own, c=cand), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"진행 가능성 등급 {len(out)}개 구역 · 학습 해제 {meta['n_bad']} vs 사업시행 도달 {meta['n_good']} · 구 단위 CV AUC {auc} ± {sd} · 유형별 {by}", flush=True)
     imp = contrib(tr[cols].astype(float)).abs().mean().sort_values(ascending=False)
     print('  평균 영향 상위:', ', '.join(f'{LABEL[k][0]} {v:.2f}' for k, v in imp.head(8).items()), flush=True)

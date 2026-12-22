@@ -15,7 +15,7 @@ def problems(out=OUT):
     if ds is not None:
         empty = sum(1 for p in ds if not p.get('nb'))
         if not ds or empty > 0.1 * len(ds): bad.append(f'dongs.geojson: 건물 정보 없는 동 {empty}/{len(ds)}')
-    for name, key, least in (('zones.geojson', 'features', 500), ('zonepoly.geojson', 'features', 300), ('zvalue.json', 'z', 500), ('zinvest.json', 'z', 200), ('zscore.json', 'z', 100)):
+    for name, key, least in (('zones.geojson', 'features', 1500), ('zonepoly.geojson', 'features', 300), ('zvalue.json', 'z', 500), ('zinvest.json', 'z', 200), ('zscore.json', 'z', 100)):
         n = js(name, lambda d: len(d[key]))
         if n is not None and n < least: bad.append(f'{name}: {n}건뿐 (최소 {least})')
     js('version.json', lambda d: d['v'])

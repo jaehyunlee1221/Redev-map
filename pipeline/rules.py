@@ -21,7 +21,8 @@ def blocked(p, sgg):
     if not any(str(sgg).startswith(str(x)) for x in REG['overheated']): return None
     si, c, t = p.get('si', -1), p.get('c'), p.get('t') or ''
     if c in SMALL_UNION: return f'{c} 조합설립인가 이후' if si >= 2 else None
-    if c in SMALL or c in ('모아타운', '역세권활성화', '역세권장기전세', '역세권안심주택'): return None
+    if c == '도심복합': return '복합사업계획 승인 뒤 6개월이 지나 새 집 받을 지위를 넘겨받기 어려움' if p.get('ok') else None
+    if c in SMALL or c in ('모아타운', '역세권활성화', '역세권안심주택'): return None
     if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else None
     return '재개발 관리처분인가 이후' if si >= 5 else None
 
@@ -37,12 +38,22 @@ def rights_year(p):
     """권리산정기준일 근사 연도: 이 해부터 준공된 신축 빌라는 분양권이 없을 수 있음 (실제 기준일은 구역마다 고시 → 확인 필요).
     구역지정일이 있으면 그 해, 후보지·소규모는 config 기본값. 아파트 재건축은 해당 없음"""
     if is_apt(p): return None
-    base = REG['rights_default_year']
+    base = REG['rights_shift_year' if p.get('c') == '역세권장기전세' else 'rights_default_year']
     return min(int(p['zd'][:4]), base) if p.get('zd') and p.get('c') not in SMALL else base
+
+
+def caution(p):
+    """사업별 매수 조건. 도심복합: 후보지 선정일(2021.6.29 이전 발표지는 2021.6.29) 뒤에 사면 원칙은 현금청산,
+    무주택자가 현물보상 지위승계 특약을 맺고 사업자(LH·SH) 확인을 받으면 예외 (공공주택특별법, 2025.8.1 이후 소유권 이전분)"""
+    if p.get('c') == '도심복합' and not p.get('ok'):
+        return '무주택자만 가능: 현물보상 지위승계 특약을 계약에 넣고 LH·SH 확인을 받아야 새 집을 받음. 유주택자이거나 절차를 빠뜨리면 현금청산. 매도인이 후보지 선정 전부터 가진 사람인지도 확인'
+    if p.get('c') == '역세권장기전세':
+        return '재개발(정비계획) 방식인지 먼저 확인: 지구단위계획·주택법 방식이면 조합원 구조가 다름. 정비계획 공람 공고 뒤 지은 빌라는 현금청산'
+    return None
 
 
 def mark(p, sgg):
     """구역 속성에 bx·pm·ry를 새로 적음"""
-    for k, v in dict(bx=blocked(p, sgg), pm=permit(p, sgg), ry=rights_year(p)).items():
+    for k, v in dict(bx=blocked(p, sgg), pm=permit(p, sgg), ry=rights_year(p), cv=caution(p)).items():
         if v: p[k] = v
         else: p.pop(k, None)

@@ -19,4 +19,5 @@ regulation:                          # 매수 제한 (pipeline/rules.py). 규제
   apt_permit: ['11', '41131', '41133', '41135']   # 아파트 토지거래허가구역
   apt_permit_until: '2027-06-30'
   rights_default_year: 2022                       # 권리산정기준일을 모를 때: 이 해부터 준공된 빌라는 '분양권 확인' 경고 (신통 2차 후보지 기준일 2022.1.28)
+  rights_shift_year: 2024                         # 역세권 장기전세: 2023.10.26부터 신축 제한, 권리산정기준일은 정비계획 공람 공고일
   sintong_permit: true                            # 신통기획 재개발 후보지 (서울시 지정)

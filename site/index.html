@@ -8,7 +8,7 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
 <style>
-  :root { --bg:#fff; --fg:#1f2328; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; }
+  :root { --bg:#fff; --fg:#1f2328; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#16a34a; --bad:#dc2626; --warn:#ca8a04; }
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; font:14px/1.45 -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color:var(--fg); background:var(--bg); }
   #map { position:absolute; inset:0; }
@@ -27,6 +27,7 @@
   .badge { display:inline-block; padding:2px 8px; border-radius:99px; color:#fff; font-size:12px; }
   .note { color:var(--muted); font-size:12px; margin-top:8px; }
   #msg { position:absolute; top:58px; left:50%; transform:translateX(-50%); background:#111c; color:#fff; padding:6px 12px; border-radius:99px; font-size:13px; z-index:2; display:none; }
+  .maplibregl-popup-content select { min-width:0; max-width:100%; }
   .maplibregl-popup-content { font-size:13px; line-height:1.5; max-height:58vh; overflow-y:auto; }
   .steps { display:flex; gap:2px; margin:6px 0 2px; } .steps span { flex:1; height:6px; border-radius:3px; background:#e5e7eb; }
   .stepn { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); }
@@ -35,6 +36,8 @@
   .x { position:absolute; right:10px; top:8px; border:0; background:none; font-size:20px; color:var(--muted); }
   .maplibregl-ctrl-group button { width:36px; height:36px; }
   @media (max-width:640px) {
+    #bar { flex-wrap:nowrap; overflow-x:auto; right:0; padding:0 10px 6px 0; scrollbar-width:none; } #bar::-webkit-scrollbar { display:none; } #bar > * { flex:none; }
+    .maplibregl-ctrl-bottom-right { bottom:56px; } #legend { right:10px; bottom:8px; }
     #panel { left:0; right:0; top:auto; bottom:0; width:auto; max-height:55%; border-radius:14px 14px 0 0; }
   }
 </style>
@@ -53,6 +56,9 @@
   </select>
   <button id="zl">정비사업 목록</button>
   <button id="rc" style="font-weight:600">투자 추천</button>
+  <button id="sp">역세권·도심복합</button>
+  <button id="cd">숨은 후보</button>
+  <button id="ch">변경 소식</button>
   <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="zn" checked>정비사업</label>
   <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="zs2" checked>소규모·역세권</label>
   <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="rz">건축규제구역</label>
@@ -126,16 +132,16 @@ map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAc
 map.addControl(new maplibregl.ScaleControl(), 'bottom-right');
 
 // 정비사업 단계 (서울시 도시정비사업 통계 기준)
-let ZS = null, ZV = null, ZI = null;  // 해제위험 등급 (zscore.json)
+let ZS = null, ZV = null, ZI = null, ZX = null;  // 해제위험 등급 (zscore.json)
 const STAGES = ['구역지정', '추진위', '조합설립', '건축심의', '사업시행', '관리처분', '이주', '착공', '준공'];
 const SCOL = ['#fcd34d', '#fb923c', '#f97316', '#ea580c', '#dc2626', '#be123c', '#9d174d', '#6d28d9', '#374151'];
 const scol = i => SCOL[i] ?? '#9ca3af';
 const DLAB = [['zd', '구역지정'], ['cm', '추진위 승인'], ['jo', '조합설립 인가'], ['sa', '사업시행 인가'], ['gc', '관리처분 인가'], ['ij', '이주 시작'], ['cs', '착공']];
-let Z = [], ZP = [];
+let Z = [], ZP = [], CD = [], CH = null;
 // 서울플랜+에서 덧붙인 사업 유형 (c) → 테두리 색. 정비사업(서울시 통계)은 c 없음
 const CCOL = { '신통기획': '#2563eb', '정비사업': '#111827', '모아타운': '#059669', '가로주택': '#0d9488', '소규모재건축': '#0d9488', '소규모재개발': '#0d9488',
   '자율주택': '#0d9488', '역세권활성화': '#7c3aed', '역세권장기전세': '#7c3aed', '역세권안심주택': '#a78bfa',
-  '모아타운 관리지역': '#059669', '소규모정비 사업구역': '#0d9488', '도심 공공주택 복합지구': '#b45309' };
+  '모아타운 관리지역': '#059669', '소규모정비 사업구역': '#0d9488', '도심 공공주택 복합지구': '#b45309', '도심복합': '#b45309' };
 const SMALLG = ['모아타운', '가로주택', '소규모재건축', '소규모재개발', '자율주택', '역세권활성화', '역세권장기전세', '역세권안심주택', '모아타운 관리지역', '소규모정비 사업구역'];
 const ccol = c => CCOL[c] || '#fff';
 const catOf = p => p.c || '정비사업(서울시)';
@@ -175,7 +181,9 @@ async function load(bb) {  // bb=[w,s,e,n] 와 겹치는 동 필지 속성 로�
 map.on('style.load', async () => {
   if (ready) return; ready = true;  // 배경지도를 예비로 바꿔도 한 번만
   try { V = (await (await fetch('data/version.json', { cache: 'no-store' })).json()).v; } catch (e) {}
-  dongs = await (await fetch(D('dongs.geojson'))).json();
+  const J = f => { const p = fetch(D(f)).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); }); p.catch(() => {}); return p; };  // 한꺼번에 받기 시작하고, 그리는 순서대로 기다림
+  const jz = J('zones.geojson'), jp = J('zonepoly.geojson'), js = J('zscore.json'), jv = J('zvalue.json'), ji = J('zinvest.json'), jc = J('cands.geojson'), jh = J('changes.json'), jx = J('zspecial.json');
+  dongs = await J('dongs.geojson');
   map.addSource('dongs', { type: 'geojson', data: dongs });
   map.addSource('parcels', { type: 'vector', url: 'pmtiles://' + new URL(D('parcels.pmtiles'), location.href).href });
   map.addSource('draw', { type: 'geojson', data: fc([]) });
@@ -188,14 +196,8 @@ map.on('style.load', async () => {
     layout: { 'text-field': ['get', 'j'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-allow-overlap': false, 'text-padding': 1 },
     paint: { 'text-color': '#374151', 'text-halo-color': '#fff', 'text-halo-width': 1.2 } });
   map.addLayer({ id: 'd-line', type: 'line', source: 'dongs', paint: { 'line-color': '#374151', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 15, 1.6] } });
-  try {  // 건축규제 구역 (브이월드 UD210: 건축허가 제한·높이 지정 등)
-    map.addSource('redev', { type: 'geojson', data: await (await fetch(D('redev.geojson'))).json() });
-    map.addLayer({ id: 'r-fill', type: 'fill', source: 'redev', paint: { 'fill-color': '#7c3aed', 'fill-opacity': 0.06 } });
-    map.addLayer({ id: 'r-line', type: 'line', source: 'redev', paint: { 'line-color': '#7c3aed', 'line-width': 2, 'line-dasharray': [3, 2] } });
-    ['r-fill', 'r-line'].forEach(l => map.setLayoutProperty(l, 'visibility', 'none'));
-  } catch (e) { $('rz').parentElement.style.display = 'none'; }
   try {  // 정비구역 경계 (토지이용계획상 정비구역·재정비촉진구역 필지를 묶은 것)
-    ZP = (await (await fetch(D('zonepoly.geojson'))).json()).features;
+    ZP = (await jp).features;
     ZP.forEach((f, i) => f.properties.pi = i);
     map.addSource('zpoly', { type: 'geojson', data: fc(ZP) });
     const zc = ['match', ['get', 'si'], ...SCOL.flatMap((c, i) => [i, c]), '#6b7280'];
@@ -205,11 +207,12 @@ map.on('style.load', async () => {
       'line-dasharray': ['case', ['has', 'approx'], ['literal', [0.6, 1.4]], ['has', 'c'], ['literal', [2, 1]], ['literal', [1, 0]]] } });
   } catch (e) {}
   try {  // 정비사업 구역 (대표 지번 위치)
-    Z = (await (await fetch(D('zones.geojson'))).json()).features;
+    Z = (await jz).features;
     Z.forEach((f, i) => f.properties.zi = i);  // 지도에서 누른 점 → Z 원본 (등급·경계 찾기용)
-    try { ZS = await (await fetch(D('zscore.json'))).json(); } catch (e) {}  // 해제위험 등급 (모델)
-    try { ZV = await (await fetch(D('zvalue.json'))).json(); } catch (e) {}  // 완공 후 가치 (주변 신축 시세)
-    try { ZI = await (await fetch(D('zinvest.json'))).json(); } catch (e) {}  // 투자 기초 숫자
+    try { ZS = await js; } catch (e) {}  // 해제위험 등급 (모델)
+    try { ZV = await jv; } catch (e) {}  // 완공 후 가치 (주변 신축 시세)
+    try { ZX = await jx; } catch (e) {}  // 역세권 장기전세·도심복합 판단 신호
+    try { ZI = await ji; } catch (e) {}  // 투자 기초 숫자
     map.addSource('zones', { type: 'geojson', data: fc(Z) });
     map.addLayer({ id: 'z-pt', type: 'circle', source: 'zones', paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['in', ['coalesce', ['get', 'c'], ''], ['literal', SMALLG]], 3, 5], 15, ['case', ['in', ['coalesce', ['get', 'c'], ''], ['literal', SMALLG]], 6, 9]],
@@ -220,6 +223,13 @@ map.on('style.load', async () => {
       'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true },
       paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } });
   } catch (e) { $('zn').parentElement.style.display = $('zl').style.display = 'none'; }
+  try {  // 구역 밖에서 재개발 요건을 채우는 블록 (공식 후보지 아님). 목록을 열 때만 지도에 표시
+    CD = (await jc).features;
+    map.addSource('cands', { type: 'geojson', data: fc(CD) });
+    map.addLayer({ id: 'c-fill', type: 'fill', source: 'cands', layout: { visibility: 'none' }, paint: { 'fill-color': '#0891b2', 'fill-opacity': 0.22 } });
+    map.addLayer({ id: 'c-line', type: 'line', source: 'cands', layout: { visibility: 'none' }, paint: { 'line-color': '#0e7490', 'line-width': 2, 'line-dasharray': [2, 1] } });
+  } catch (e) { $('cd').style.display = 'none'; }
+  try { CH = await jh; } catch (e) { $('ch').style.display = 'none'; }
   map.addLayer({ id: 'dr-fill', type: 'fill', source: 'draw', filter: ['==', '$type', 'Polygon'], paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.12 } });
   map.addLayer({ id: 'dr-line', type: 'line', source: 'draw', paint: { 'line-color': '#2563eb', 'line-width': 2.5, 'line-dasharray': [2, 1] } });
   map.addLayer({ id: 'dr-pt', type: 'circle', source: 'draw', filter: ['==', '$type', 'Point'], paint: { 'circle-radius': 5, 'circle-color': '#2563eb', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
@@ -237,7 +247,22 @@ function zfilter() {  // 정비사업 / 소규모·역세권 보이기
   ['z-pt', 'z-lb', 'zp-fill', 'zp-line'].forEach(l => map.getLayer(l) && map.setFilter(l, f));
 }
 $('zn').onchange = $('zs2').onchange = zfilter;
-$('rz').onchange = e => ['r-fill', 'r-line'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', e.target.checked ? 'visible' : 'none'));
+$('rz').onchange = async e => {  // 건축규제 구역 (브이월드 UD210: 건축허가 제한·높이 지정 등) — 처음 켤 때 받음
+  const on = e.target.checked;
+  if (on && !map.getSource('redev')) {
+    try {
+      msg('건축규제구역 불러오는 중…');
+      const d = await (await fetch(D('redev.geojson'))).json(), below = ['zp-fill', 'z-pt', 'dr-fill'].find(l => map.getLayer(l));
+      if (!map.getSource('redev')) {
+        map.addSource('redev', { type: 'geojson', data: d });
+        map.addLayer({ id: 'r-fill', type: 'fill', source: 'redev', paint: { 'fill-color': '#7c3aed', 'fill-opacity': 0.06 } }, below);
+        map.addLayer({ id: 'r-line', type: 'line', source: 'redev', paint: { 'line-color': '#7c3aed', 'line-width': 2, 'line-dasharray': [3, 2] } }, below);
+      }
+      msg('');
+    } catch (x) { e.target.checked = false; msg('건축규제구역을 불러오지 못했습니다'); setTimeout(() => msg(''), 2500); return; }
+  }
+  ['r-fill', 'r-line'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', $('rz').checked ? 'visible' : 'none'));
+};
 const zoneInfo = pt => map.getLayer('r-fill') ? map.queryRenderedFeatures(pt, { layers: ['r-fill'] }).map(f => f.properties)
   .map(z => `<br><span style="color:#7c3aed">■ 건축규제 구역 ${({UDX100: '건축허가 제한', UDX200: '건축선·높이 등', UDX999: '기타'})[z.cd] || z.cd}${z.nm ? ' · ' + z.nm : ''}${z.dt ? ' · 고시 ' + z.dt.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') : ''}</span>`).join('') : '';
 
@@ -246,15 +271,23 @@ map.on('click', e => {
   if (drawing) { pts.push([e.lngLat.lng, e.lngLat.lat]); renderDraw(); return; }
   const z = map.getLayer('z-pt') && map.queryRenderedFeatures(e.point, { layers: ['z-pt'] })[0];
   if (z) return zonePopup(Z[z.properties.zi]);  // 렌더된 점이 아니라 원본으로 (해제위험 등급·경계는 원본 index로 찾음)
+  const cd = map.getLayer('c-fill') && map.queryRenderedFeatures(e.point, { layers: ['c-fill'] })[0];
+  if (cd) return candPopup(CD[cd.properties.i], e.lngLat);
   const zp = map.getLayer('zp-fill') && map.queryRenderedFeatures(e.point, { layers: ['zp-fill'] })[0]?.properties;
   lastClick = e;
   // 필지 색칠을 끈 상태면 확대해도 구역 안을 누르면 구역 정보 (필지 정보는 팝업의 링크로)
   if (zp && (map.getZoom() < 15 || !$('pv').checked)) return zp.zi != null ? zonePopup(Z[zp.zi], e.lngLat, map.getZoom() >= 15)
-    : new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${zp.n}</b><br>사업 정보 없음 (토지이용계획 기준 경계)<br><a href="#" onclick="polyStats(${zp.pi});return false">구역 분석 →</a>`
+    : new maplibregl.Popup({ focusAfterOpen: false }).setLngLat(e.lngLat).setHTML(`<b>${zp.n}</b><br>사업 정보 없음 (토지이용계획 기준 경계)<br><a href="#" onclick="polyStats(${zp.pi});return false">구역 분석 →</a>`
       + (map.getZoom() >= 15 ? ` · <a href="#" onclick="showParcel();return false">이 자리 필지 정보 →</a>` : '')).addTo(map);
   showParcel(e, zp);
 });
-let lastClick = null;
+let lastClick = null, goZ = null, popZ = null;
+const fly = c => { goZ = 16; map.flyTo({ center: c, zoom: 16 }); };  // 목록에서 이동. 바로 뒤에 팝업이 뜨면 seat()가 확대까지 이어받음 (안 그러면 이동이 취소됨)
+function seat(c) {  // 팝업이 화면 위아래로 잘리지 않게 지점을 화면 아래쪽에 둠
+  if (innerHeight < 900 || goZ) map.easeTo({ center: c, zoom: goZ ?? map.getZoom(), offset: [0, innerHeight < 900 ? innerHeight * 0.32 : 0], duration: goZ ? 900 : 300 });
+  goZ = null;
+}
+const closePop = () => document.querySelectorAll('.maplibregl-popup').forEach(x => x.remove());
 function showParcel(e = lastClick, zp = map.queryRenderedFeatures(e.point, { layers: ['zp-fill'] })[0]?.properties) {
   const p0 = map.queryRenderedFeatures(e.point, { layers: ['p-fill'] })[0]?.properties;
   const p = p0 && { nb: 0, no: 0, nu: 0, hh: 0, ho: 0, gj: 0, ar: 0, jm: '', ...p0 };
@@ -270,7 +303,7 @@ function showParcel(e = lastClick, zp = map.queryRenderedFeatures(e.point, { lay
     + zoneInfo(e.point)
     : d ? `<b>${d.n}</b><br>노후도 ${pct(d.r)} (${fmt(d.no)}/${fmt(d.nb)}동)<br>필지 ${fmt(d.np)} · 추정 소유자 ${fmt(d.ol)}명` : null;
   const html2 = html || (zoneInfo(e.point) ? zoneInfo(e.point).slice(4) : null);
-  if (html2) new maplibregl.Popup({ maxWidth: '280px' }).setLngLat(e.lngLat).setHTML(html2).addTo(map);
+  if (html2) new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '280px' }).setLngLat(e.lngLat).setHTML(html2).addTo(map);
 }
 
 function farLine(p) {
@@ -284,17 +317,36 @@ const GCOL = ['#16a34a', '#65a30d', '#ca8a04', '#ea580c', '#dc2626'], GL = 'ABCD
 // 등급: 모델의 해제위험 순위를 뒤집어 '사업 진행 가능성' A(높음)~E(낮음)으로 표시
 const eok = v => v >= 1e4 ? `${(v / 1e4).toFixed(1)}억` : `${fmt(v)}만`;
 const ymS = ym => ym ? `${String(ym).slice(2, 4)}.${String(ym).slice(4)}` : '';
+const XC = (() => { try { return JSON.parse(localStorage.getItem('xcomp') || '{}'); } catch (e) { return {}; } })();  // 직접 뺀 비교 단지 {구역 이름: [단지, …]}
+const xkey = i => (Z[i].properties.gu || '') + '|' + Z[i].properties.n;
+function xcomp(i, k) {  // 비교 단지 빼기·넣기 → 다시 계산
+  const key = xkey(i), n = ZV.z[i].comps[k][0], a = new Set(XC[key] || []);
+  a.has(n) ? a.delete(n) : a.add(n);
+  a.size ? XC[key] = [...a] : delete XC[key];
+  try { localStorage.setItem('xcomp', JSON.stringify(XC)); } catch (e) {}
+  zonePopup(Z[i]);
+}
+function newVal(i, u) {  // 주변 신축 u㎡ 시세 (만원). 뺀 단지가 있으면 남은 단지로 다시 가중 평균
+  const v = ZV?.z?.[i], ex = Z[i] && XC[xkey(i)];
+  if (!v) return null;
+  const base = v['v' + u] ?? v.ppm * u;
+  if (!ex) return base;
+  const L = v.comps.filter(c => !ex.includes(c[0]) && c[u === 84 ? 3 : 6]);
+  return L.length ? L.reduce((s, c) => s + c[8] * c[9] * c[u === 84 ? 3 : 6], 0) / L.reduce((s, c) => s + c[8], 0) : base;
+}
 function valueHtml(i) {  // 사업이 끝났을 때 새 아파트 가치 (지금 주변 신축 같은 평형 최근 거래가 기준)
   const v = ZV?.z?.[i];
   if (!v || +Z[i]?.properties.si >= 8) return '';
-  const tag = b => v['n' + b] ? `<span style="color:#9ca3af;font-size:11px">최근 거래 ${v['n' + b]}곳</span>` : `<span style="color:#9ca3af;font-size:11px">㎡당 환산</span>`;
+  const ex = XC[xkey(i)] || [], tag = b => v['n' + b] ? '' : ` <span style="color:#9ca3af;font-size:11px">㎡당 환산</span>`, bt = ZV.meta.bt;
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#eff6ff;border-left:4px solid #2563eb">
     완공 후 가치 <span style="font-size:11px;color:#6b7280">(지금 주변 신축 같은 평형 최근 거래가 기준)</span><br>
-    <b style="font-size:15px">84㎡ ${eok(v.v84)}</b> ${tag(84)} · <b>59㎡ ${eok(v.v59 ?? v.ppm * 59)}</b> ${tag(59)}
-    ${v.hh ? `<div style="font-size:11px;color:#374151">구역 ${v.hest ? '추정 ' : '계획 '}${fmt(v.hh)}세대 기준 단지 규모 보정 ${v.adj >= 0 ? '+' : ''}${(v.adj * 100).toFixed(1)}%</div>` : ''}
-    <ul style="margin:2px 0 0;padding-left:16px;font-size:12px;color:#374151">${v.comps.map(([n, d, by, p84, m84, h, p59, m59]) => `<li>${n} (${by}년${h ? ', ' + fmt(h) + '세대' : ''}, ${d < 1000 ? d + 'm' : (d / 1000).toFixed(1) + 'km'})
-      ${p84 ? `84㎡ ${eok(p84)} <span style="color:#9ca3af">${ymS(m84)}</span>` : ''}${p59 ? ` · 59㎡ ${eok(p59)} <span style="color:#9ca3af">${ymS(m59)}</span>` : ''}</li>`).join('')}</ul>
-    <div style="color:#9ca3af;font-size:10px;margin-top:2px">${ZV.meta.basis} (세대수 2배 → ${((2 ** ZV.meta.beta - 1) * 100).toFixed(1)}%). 층·향·완공 시점 시세 변화는 반영 안 됨</div></div>`;
+    <b style="font-size:15px">84㎡ ${eok(Math.round(newVal(i, 84)))}</b>${tag(84)} · <b>59㎡ ${eok(Math.round(newVal(i, 59)))}</b>${tag(59)}
+    ${v.q === 9 ? '<div style="color:var(--bad);font-size:11px">⚠ 근처에 규모가 맞는 신축 단지가 부족해 작은 단지까지 썼습니다. 참고만 하세요</div>' : ''}
+    ${v.hh ? `<div style="font-size:11px;color:#374151">구역 ${v.hest ? '추정 ' : '계획 '}${fmt(v.hh)}세대와 규모가 비슷한 단지 위주</div>` : ''}
+    <div style="font-size:11px;color:#6b7280;margin-top:3px">비교 단지 (체크를 풀면 빼고 다시 계산)</div>
+    ${v.comps.map(([n, d, by, p84, m84, h, p59, m59], k) => `<label style="display:block;font-size:12px;color:${ex.includes(n) ? '#9ca3af' : '#374151'}"><input type="checkbox" ${ex.includes(n) ? '' : 'checked'} onchange="xcomp(${i},${k})"> ${n} (${by}년${h ? ', ' + fmt(h) + '세대' : ', 세대수 미상'}, ${d < 1000 ? d + 'm' : (d / 1000).toFixed(1) + 'km'})
+      ${p84 ? `84㎡ ${eok(p84)} <span style="color:#9ca3af">${ymS(m84)}</span>` : ''}${p59 ? ` · 59㎡ ${eok(p59)} <span style="color:#9ca3af">${ymS(m59)}</span>` : ''}</label>`).join('')}
+    <div style="color:#9ca3af;font-size:10px;margin-top:2px">${ZV.meta.basis}.${bt ? ` 실제 단지 ${bt.n}곳으로 시험한 오차는 중간값 ±${(bt.mape * 100).toFixed(0)}%.` : ''} 층·향·완공 시점 시세 변화는 반영 안 됨</div></div>`;
 }
 // ---------- 투자 계산 (가정값은 브라우저에 저장, '투자 가정'에서 변경) ----------
 const ADEF = { land: 1.3, bld: 220, ratio: 100, mem: 60 };  // 토지 감정가/공시지가 배수, 건물 재조달 단가(만원/㎡), 비례율(%), 조합원 분양가/주변 신축 같은 평형 시세(%)
@@ -336,7 +388,7 @@ function invest(i, j, u) {
   const rmed = rs.length ? (rs.length % 2 ? rs[h] : (rs[h - 1] + rs[h]) / 2) : null;  // 구역 안 최근 매물 권리가액 중위
   const auto = right == null ? (b.ex >= 50 ? 84 : 59) : rs.length >= 2 ? (right > rmed ? 84 : 59) : (b.ex >= 50 ? 84 : 59);
   u = u ?? PICK[i]?.[1] ?? auto;
-  const val = v['v' + u] ?? v.ppm * u;                              // 주변 신축 같은 평형 시세
+  const val = newVal(i, u);                              // 주변 신축 같은 평형 시세
   const sale = val * A.mem / 100;                                  // 조합원 분양가
   const prem = right != null ? b.pr - right : null;                // 프리미엄
   const share = right != null ? sale - right : null;               // 추가분담금 (−면 환급)
@@ -367,7 +419,7 @@ function investHtml(i) {
   const e = x => x == null ? '<span style="color:#9ca3af">–</span>' : (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#fefce8;border-left:4px solid #ca8a04">
     투자 계산 <span style="font-size:11px;color:#6b7280">(${b.k === 'apt' ? '아파트' : '빌라'} 1채 매수 → ${r.u}㎡ 입주, 지금 시세 기준)</span>
-    ${pick}${r.nw ? `<div style="color:var(--bad);font-size:11px">⚠ ${b.by}년 준공 신축 — 권리산정기준일 이후 지은 빌라면 새 아파트를 못 받고 현금청산. 구역 고시의 기준일을 확인하세요</div>` : ''}<table style="width:100%;font-size:12px;margin-top:2px">
+    ${pick}${ZI.z[i].ap ? '<div style="color:#92400e;font-size:11px">구역 경계가 확실하지 않아 구역 밖 거래가 섞였을 수 있음 — 지번을 확인하세요</div>' : ''}${r.nw ? `<div style="color:var(--bad);font-size:11px">⚠ ${b.by}년 준공 신축 — 권리산정기준일 이후 지은 빌라면 새 아파트를 못 받고 현금청산. 구역 고시의 기준일을 확인하세요</div>` : ''}<table style="width:100%;font-size:12px;margin-top:2px">
       ${row('매수가', e(b.pr), `${ymS(b.ym)} 실거래 · 전용 ${b.ex}㎡${b.la ? ` · 대지 ${PY(b.la)}평` : ''}${b.by ? ` · ${b.by}년 준공` : ''}`)}
       ${row('권리가액 추정', e(r.right), b.la ? `토지 ${PY(b.la)}평 × 공시지가 ${fmt(Math.round(b.gj * 3.3058 / 1e4))}만/평 × ${r.A.land} + 건물 · 비례율 ${r.A.ratio}%` : '대지지분 정보 없음')}
       ${row('프리미엄', e(r.prem), r.prem != null && r.prem < 0 ? '⚠ 권리가액이 매수가보다 높게 추정됨 — 반지하·지분 거래 같은 특이 거래이거나 감정가 배수가 높음. 다른 거래로 바꿔 보세요' : '매수가 − 권리가액')}
@@ -397,8 +449,8 @@ function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투�
   const neg = $('r_neg')?.checked ?? false, bxOn = $('r_bx')?.checked ?? false;
   let nbx = 0;  // 매수 제한이라 뺀 곳 수
   const L = Z.map((f, i) => ({ f, i, r: invest(i), s: ZS?.z?.[i] })).filter(x => x.r && x.r.total != null && +x.f.properties.si <= 4 && (neg || (x.r.prem >= 0 && !x.r.nw))
-    && (x.s ? GL.indexOf(GL[x.s.g - 1]) <= GL.indexOf(mg) : mg === 'E' || ty === 'small')  // 등급이 없는 유형(소규모·도시정비형)은 전체를 보거나 소규모만 볼 때
-    && x.r.init <= cap * 1e4 && (!ty || (ty === 'redev' ? !/재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : ty === 'rebuild' ? /재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : SMALLG.includes(x.f.properties.c))))
+    && (x.s ? GL.indexOf(GL[x.s.g - 1]) <= GL.indexOf(mg) : mg === 'E' || ['small', 'shift', 'dosim'].includes(ty))  // 등급이 없는 유형(소규모·도시정비형)은 전체를 보거나 소규모만 볼 때
+    && x.r.init <= cap * 1e4 && (!ty || (ty === 'shift' ? x.f.properties.c === '역세권장기전세' : ty === 'dosim' ? x.f.properties.c === '도심복합' : ty === 'redev' ? !/재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : ty === 'rebuild' ? /재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : SMALLG.includes(x.f.properties.c))))
     .filter(x => !x.f.properties.bx || (nbx++, bxOn))
     .sort((a, b) => so === 'gain' ? b.r.gain - a.r.gain : so === 'init' ? a.r.init - b.r.init : (b.r.ann ?? -9) - (a.r.ann ?? -9));
   const e = x => x == null ? '–' : (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
@@ -406,7 +458,7 @@ function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투�
   $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>투자 추천 ${L.length}곳</h3>
     <label style="font-size:12px">초기 투자금 한도 (억원, 전세 끼고 · 전세를 못 끼면 매수가 전액)<input id="r_cap" type="number" step="0.5" value="${cap}" style="width:100%;padding:6px;margin-bottom:6px"></label>
     ${sel('r_g', [['A', '진행 가능성 A만'], ['B', 'B 이상'], ['C', 'C 이상'], ['E', '전체 (등급 없는 구역 포함)']], mg)}
-    ${sel('r_t', [['', '전체 유형'], ['redev', '재개발 (빌라)'], ['rebuild', '재건축 (아파트)'], ['small', '가로주택·소규모']], ty)}
+    ${sel('r_t', [['', '전체 유형'], ['redev', '재개발 (빌라)'], ['rebuild', '재건축 (아파트)'], ['small', '가로주택·소규모'], ['shift', '역세권 장기전세'], ['dosim', '공공 도심복합']], ty)}
     ${sel('r_s', [['ann', '연 수익률 높은 순'], ['gain', '안전마진 큰 순'], ['init', '초기 투자금 적은 순']], so)}
     <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_neg" ${neg ? 'checked' : ''}> 특이 거래뿐인 곳도 포함 (프리미엄이 마이너스로 추정되거나, 최근 거래가 모두 신축 빌라라 분양권이 없을 수 있는 곳)</label>
     <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_bx" ${bxOn ? 'checked' : ''}> 매수 제한 구역도 포함 (지금 사면 원칙적으로 현금청산 · 이 조건에 ${nbx}곳${bxOn ? '' : ' 제외됨'})</label>
@@ -415,15 +467,15 @@ function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투�
       <span style="font-size:12px">초기 ${e(x.r.init)}${x.r.pm ? '(전세 불가)' : ''} · 총 ${e(x.r.total)} → ${x.r.u}㎡ 신축 ${e(x.r.val)} · 안전마진 <b style="color:${x.r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(x.r.gain)}</b> · 연 ${x.r.ann == null ? '–' : (x.r.ann * 100).toFixed(1) + '%'} (${x.r.yr}년)</span><br>
       <span style="color:#6b7280;font-size:11px">${x.f.properties.gu || ''} · 매수 ${e(x.r.b.pr)} · 프리미엄 ${e(x.r.prem)} · 분담금 ${e(x.r.share)}</span></div>`).join('')}
     <div class="note">진행 가능성은 모델의 상대 등급, 금액은 지금 시세 기준 추정입니다(이주비 이자·보유세·양도세·다주택 중과 미반영). 투자 판단의 참고 자료이며 실제 감정가·비례율·분담금은 관리처분 때 확정됩니다.</div>`;
-  $('panel').style.display = 'block';
+  closePop(); $('panel').style.display = 'block';
   ['r_cap', 'r_g', 'r_t', 'r_s', 'r_neg', 'r_bx'].forEach(id => $(id).onchange = recoPanel);
-  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; map.flyTo({ center: x.geometry.coordinates, zoom: 16 }); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 function riskHtml(i) {  // 진행 가능성 등급 + 사유 (구역지정~조합설립 단계, 신통기획 등 지정 전 후보)
   const r = ZS?.z?.[i], z = Z[i]?.properties || {}, c = z.c, no = t => `<div style="margin-top:6px;color:#9ca3af;font-size:11px">${t}</div>`;
-  if (!r) return SMALLG.includes(c) ? no('진행 가능성 등급 없음: 소규모정비·역세권 사업은 검증할 만한 성공·실패 사례가 부족함')
+  if (!r) return ZX?.[i] ? '' : SMALLG.includes(c) ? no('진행 가능성 등급 없음: 소규모정비·역세권 사업은 검증할 만한 성공·실패 사례가 부족함')
     : +z.si >= 3 ? no('진행 가능성 등급은 사업시행 전(구역지정~조합설립) 구역에만 매김')
-    : /도시정비/.test(z.t || '') ? no('진행 가능성 등급 없음: 도시정비형은 모델이 성공·해제를 구분하지 못함') : '';
+    : ZX?.[i] ? '' : /도시정비/.test(z.t || '') ? no('진행 가능성 등급 없음: 도시정비형은 모델이 성공·해제를 구분하지 못함') : '';
   const m = ZS.meta, li = (a, c) => a.map(x => `<li style="color:${c}">${x}</li>`).join('');
   const rb = /재건축/.test(z.t || ''), kd = rb ? '재건축' : '재개발', at = m.auc_ty?.[rb ? '재건축' : '주택정비형'], nt = m.n_ty?.[rb ? '재건축' : '주택정비형'] ?? m.n_scored;
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${GCOL[r.g - 1]}">
@@ -433,6 +485,38 @@ function riskHtml(i) {  // 진행 가능성 등급 + 사유 (구역지정~조합
     ${r.dn.length ? `<div style="font-size:12px;margin-top:3px">유리한 점 (초기 ${kd} 평균 대비)</div><ul style="margin:0;padding-left:16px;font-size:12px">${li(r.dn, '#15803d')}</ul>` : ''}
     ${r.up.length ? `<div style="font-size:12px;margin-top:3px">불리한 점</div><ul style="margin:0;padding-left:16px;font-size:12px">${li(r.up, '#b91c1c')}</ul>` : ''}
     <div style="color:#9ca3af;font-size:10px;margin-top:3px">${m.model} · ${m.target} · 해제 ${m.n_bad}/도달 ${m.n_good}곳으로 학습 · 다른 구에 적용했을 때 AUC ${m.auc}${at ? ` (${kd}만 ${at}${at < 0.7 ? ', 구분력 약함' : ''})` : ''}. 상대 등급이며 확률 아님</div></div>`;
+}
+// ---------- 역세권 장기전세 · 공공 도심복합: 판단 신호 ----------
+const SGC = ['var(--bad)', 'var(--warn)', 'var(--ok)'], sgDot = s => `<span class="dot" style="background:${s == null ? '#d1d5db' : SGC[s]}"></span>`;
+function sigHtml(i) {
+  const x = ZX?.[i];
+  if (!x) return '';
+  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${ccol(Z[i].properties.c)}">판단 신호 <span style="font-size:11px;color:#6b7280">(초록 좋음 · 노랑 주의 · 빨강 나쁨 · 회색 모름)</span>
+    ${x.sig.map(([n, v, s, w]) => `<details style="font-size:12px;margin-top:3px"><summary style="cursor:pointer">${sgDot(s)}${n} <b style="float:right">${v}</b></summary><div style="color:#6b7280;font-size:11px;padding-left:15px">${w}</div></details>`).join('')}
+    ${x.ow ? `<div style="font-size:11px;color:#6b7280;margin-top:3px">추정 소유자 ${fmt(x.ow)}명${x.ap ? ' (경계가 추정이라 오차 큼)' : ''}</div>` : ''}
+    <div style="color:#9ca3af;font-size:10px;margin-top:3px">성공·실패 사례가 적어 확률 모델 대신 규칙으로 본 신호입니다. 주민 동의율은 공개 자료가 없어 빠져 있으니 추진 주체에 확인하세요.</div></div>`;
+}
+function specialPanel() {
+  const c = $('xc')?.value ?? '역세권장기전세', gu = $('xg')?.value ?? '', so = $('xs')?.value ?? 'sig', hb = $('xb')?.checked ?? false;
+  const score = i => { const s = (ZX[i]?.sig || []).map(x => x[2] ?? 0.7); return s.length ? s.reduce((a, b) => a + b, 0) / s.length - (s.includes(0) ? 0.5 : 0) : -1; };
+  const all = Object.keys(ZX || {}).map(Number).filter(i => Z[i].properties.c === c);
+  const inv = i => { const r = invest(i); return r && r.total != null ? r : null; };
+  const val = { sig: i => -score(i), per: i => -(ZX[i].per ?? -1), si: i => -Z[i].properties.si, gain: i => -(inv(i)?.gain ?? -9e9) }[so];
+  const L = all.filter(i => (!gu || Z[i].properties.gu === gu) && (hb || !Z[i].properties.bx)).sort((a, b) => val(a) - val(b));
+  const o = (k, l, x) => `<option value="${k}" ${k === x ? 'selected' : ''}>${l}</option>`, gus = [...new Set(all.map(i => Z[i].properties.gu).filter(Boolean))].sort(), nb = all.filter(i => Z[i].properties.bx).length;
+  candShow(false);
+  $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>역세권·도심복합 ${L.length}곳</h3>
+    <select id="xc" style="width:100%;padding:6px;margin-bottom:6px;font-weight:600">${o('역세권장기전세', '역세권 장기전세', c)}${o('도심복합', '공공 도심복합', c)}</select>
+    <select id="xg" style="width:49%;padding:6px;margin-bottom:6px">${o('', '전체 구', gu)}${gus.map(g => o(g, g, gu)).join('')}</select>
+    <select id="xs" style="width:49%;padding:6px;margin-bottom:6px">${[['sig', '신호 좋은 순'], ['per', '소유자당 물량 순'], ['si', '단계 빠른 순'], ['gain', '안전마진 순']].map(([k, l]) => o(k, l, so)).join('')}</select>
+    ${nb ? `<label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="xb" ${hb ? 'checked' : ''}> 매수 제한 구역도 포함 (${nb}곳)</label>` : ''}
+    <div class="note" style="margin:0 0 6px">${c === '도심복합' ? 'LH·SH가 땅을 수용해 짓는 공공사업입니다. 후보지 선정 뒤에 사면 무주택자가 승계 특약과 사업자 확인을 갖춘 경우에만 새 집을 받습니다.' : '역 근처 용적률을 올려 주고 늘어난 몫의 절반가량을 장기전세로 내는 민간 재개발입니다. 구역지정 전이 많아 단계와 소유자당 물량을 먼저 보세요.'}</div>
+    ${L.map(i => { const p = Z[i].properties, x = ZX[i], r = inv(i); return `<div class="zi" data-i="${i}">${x.sig.map(s => `<span title="${s[0]}">${sgDot(s[2])}</span>`).join('').replaceAll('margin-right:5px', '')}<br><b>${p.n}</b> <span style="color:#6b7280">${p.s || ''}</span>${bxTag(p)}<br>
+      <span style="font-size:12px;color:#374151">${[p.gu, p.pu || p.bh ? `${fmt(p.pu || p.bh)}세대` : '', x.per != null ? `소유자당 ${x.per.toFixed(1)}세대` : '', x.r != null ? `노후 ${pct(x.r)}` : ''].filter(Boolean).join(' · ')}</span>
+      ${r ? `<br><span style="font-size:11px;color:#6b7280">매수 ${eok(r.b.pr)} · 총 ${eok(Math.round(r.total))} → ${r.u}㎡ 신축 ${eok(Math.round(r.val))} · 안전마진 ${r.gain < 0 ? '-' : ''}${eok(Math.abs(Math.round(r.gain)))}</span>` : ''}</div>`; }).join('') || '<div class="note">해당하는 구역이 없습니다</div>'}`;
+  closePop(); $('panel').style.display = 'block';
+  ['xc', 'xg', 'xs', 'xb'].forEach(id => $(id) && ($(id).onchange = () => { if (id === 'xc') $('xg').value = ''; specialPanel(); }));
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const f = Z[+el.dataset.i]; fly(f.geometry.coordinates); zonePopup(f); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 function zonePopup(f, at, parcelLink) {
   const z = f.properties, si = +z.si;
@@ -447,25 +531,31 @@ function zonePopup(f, at, parcelLink) {
     + (z.pu ? tr('계획 공급세대', fmt(z.pu) + (z.pr ? ` (임대 ${fmt(z.pr)})` : '')) : '') + (z.sbw ? tr('역세권', z.sbw) : '')
     + (z.zb && z.za && z.zb !== z.za ? tr('용도지역', `${z.zb} → ${z.za}`) : '');
   const i = Z.indexOf(f), hasPoly = ZP.some(x => x.properties.zi === i);
-  document.querySelectorAll('.maplibregl-popup').forEach(x => x.remove());
-  new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(at || f.geometry.coordinates).setHTML(
+  const pc = () => document.querySelector('.maplibregl-popup-content'), keep = popZ === i ? pc()?.scrollTop || 0 : 0;  // 같은 구역을 다시 그리면(거래·비교 단지 바꾸기) 보던 위치 유지
+  popZ = i; closePop();
+  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '300px' }).setLngLat(at || f.geometry.coordinates).setHTML(
     `${z.c ? `<span class="badge" style="background:${ccol(z.c)}">${z.c}</span> ` : ''}<b style="font-size:14px">${z.n}</b><br><span style="color:#6b7280">${[z.gu, z.c ? '' : z.t, z.pp, z.gp].filter(Boolean).join(' · ')}</span>
      <div style="margin-top:6px">현재 단계 <b style="color:${scol(si)}">${z.s || '미상'}</b>${si < 0 ? ' <span style="color:#9ca3af">(후보·계획 단계)</span>' : ''}</div>
      ${z.bx ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fef2f2;border-left:4px solid var(--bad);font-size:12px"><b style="color:var(--bad)">매수 제한</b> ${z.bx} — 지금 사면 원칙적으로 새 아파트를 못 받고 현금청산 (투기과열지구 조합원 지위 양도 제한). 매도인의 10년 보유·5년 거주 등 예외는 조합·구청에 확인</div>` : ''}
      ${z.pm ? `<div style="margin-top:4px;color:#92400e;font-size:11px">${z.pm} — 허가와 실거주 의무 확인 필요</div>` : ''}
-     <div class="steps">${STAGES.slice(0, 8).map((s, i) => `<span style="background:${i <= si ? scol(si) : ''}" title="${s}"></span>`).join('')}</div>
-     <div class="stepn"><span>구역지정</span><span>조합</span><span>사업시행</span><span>관리처분</span><span>착공</span></div>
+     ${z.cv ? `<div style="margin-top:4px;padding:6px 8px;border-radius:6px;background:#fffbeb;border-left:4px solid var(--warn);font-size:12px"><b>매수 조건</b> ${z.cv}</div>` : ''}
+     ${z.c === '도심복합' ? (/확인/.test(z.s) ? '' : `<div class="steps">${[0, 4, 5, 6, 7].map(k => `<span style="background:${k <= si ? scol(si) : ''}"></span>`).join('')}</div>
+     <div class="stepn"><span>지구지정</span><span>계획승인</span><span>보상</span><span>이주·철거</span><span>착공</span></div>`)
+     : `<div class="steps">${STAGES.slice(0, 8).map((s, i) => `<span style="background:${i <= si ? scol(si) : ''}" title="${s}"></span>`).join('')}</div>
+     <div class="stepn"><span>구역지정</span><span>조합</span><span>사업시행</span><span>관리처분</span><span>착공</span></div>`}
      ${hh ? `<div style="margin-top:6px">${hh}</div>` : ''}
      ${ds ? `<table style="width:100%;margin-top:6px;font-size:12px">${ds}</table>` : ''}
+     ${sigHtml(i)}
      ${valueHtml(i)}
      ${investHtml(i)}
      ${riskHtml(i)}
      ${ZP.some(x => x.properties.zi === i && x.properties.approx) ? '<div style="color:#92400e;font-size:11px;margin-top:4px">경계 미확정 — 지도에 점선 원은 구역 면적만큼 그린 추정 범위입니다 (신통 대상지·초기 구역은 정비구역 경계가 아직 고시되지 않음)</div>' : ''}
+     ${ZP.some(x => x.properties.zi === i && x.properties.sus) ? '<div style="color:#92400e;font-size:11px;margin-top:4px">⚠ 경계 의심 — 지도 경계의 면적이 계획 세대수와 맞지 않습니다. 구역 분석과 매물이 틀릴 수 있습니다</div>' : ''}
      ${hasPoly ? `<button onclick="zoneStats(${i})" style="margin-top:8px;width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:#fff">구역 분석 (토지 유형·용도지역·소유자·종교/학교)</button>` : ''}
      ${z.url ? `<a href="${z.url}" target="_blank" rel="noopener" style="display:block;margin-top:4px;font-size:12px">정비사업 정보몽땅 →</a>` : ''}
      ${parcelLink ? `<a href="#" onclick="showParcel();return false" style="display:block;margin-top:4px;font-size:12px">이 자리 필지 정보 →</a>` : ''}
      <div style="color:#9ca3af;font-size:11px;margin-top:4px">${z.a || ''}${z.loc === '근처' ? ' (근처 지번에 표시 · 경계 미확인)' : ''}</div>`).addTo(map);
-  if (innerHeight < 900) map.easeTo({ center: at || f.geometry.coordinates, offset: [0, -innerHeight * 0.32], duration: 300 });  // 팝업이 화면 아래로 잘리지 않게 위로
+  if (keep) pc().scrollTop = keep; else seat(at || f.geometry.coordinates);
 }
 function zoneList() {
   const f = $('zf')?.value ?? '', fc_ = $('zc')?.value ?? '', so = $('zs')?.value ?? '', gu = $('zg')?.value ?? '';
@@ -493,15 +583,66 @@ function zoneList() {
       ${key && sc(x).dn?.length ? `<br><span style="color:#15803d;font-size:11px">+ ${sc(x).dn.slice(0, 2).join(' · ')}</span>` : ''}</div>`).join('')}
     ${key ? '<div class="note">등급: 사업시행까지 진행 가능성 (A 높음 ~ E 낮음, 재개발끼리·재건축끼리 상대 순위). 도시정비형·소규모정비는 등급 없음</div>' : ''}
     <div class="note">재개발·재건축은 서울시 도시정비사업 통계(분기 갱신), 신통기획·모아타운·가로주택·소규모정비·역세권사업은 서울플랜+ 사업 현황 기준. 경계는 토지이용계획(정비구역·모아타운 관리지역·소규모정비 사업구역·도심 공공주택 복합지구).</div>`;
-  $('panel').style.display = 'block';
+  closePop(); $('panel').style.display = 'block';
   $('zf').onchange = $('zs').onchange = $('zg').onchange = zoneList; $('zc').onchange = () => { $('zf').value = ''; zoneList(); };
   $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => {
     const x = Z[+el.dataset.i];
-    map.flyTo({ center: x.geometry.coordinates, zoom: 16 });
+    fly(x.geometry.coordinates);
     zonePopup(x);
     if (innerWidth <= 640) $('panel').style.display = 'none';
   });
 }
+// ---------- 숨은 후보 (구역 밖 요건 충족 블록) ----------
+const candShow = on => ['c-fill', 'c-line'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none'));
+const cgrade = p => ZS?.c?.['c' + p.i];
+const candLine = p => `노후 ${pct(p.r)} · 호수밀도 ${Math.round(p.hd)} · 과소필지 ${pct(p.sm)}`;
+function candPopup(f, at) {
+  const p = f.properties, s = cgrade(p), tr = (l, v) => `<tr><td>${l}</td><td style="text-align:right">${v}</td></tr>`, li = (a, c) => a.map(x => `<li style="color:${c}">${x}</li>`).join('');
+  document.querySelectorAll('.maplibregl-popup').forEach(x => x.remove());
+  const b = f.geometry.coordinates[0];
+  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '300px' }).setLngLat(at || b[0]).setHTML(`<span class="badge" style="background:#0e7490">숨은 후보</span> <b style="font-size:14px">${p.n}</b><br><span style="color:#6b7280">${p.gu} · 정비사업 없음 (공식 후보지 아님)</span>
+    <table style="width:100%;margin-top:6px;font-size:12px">${tr('면적 (대략)', p.ha + 'ha')}${tr('노후도', `<b>${pct(p.r)}</b> (${fmt(p.nb)}동)`)}${tr('호수밀도', p.hd + ' /ha')}${tr('과소필지', pct(p.sm))}
+      ${tr('추정 소유자', fmt(p.ow) + '명')}${tr('현재 용적률', p.fr != null ? p.fr + '%' : '–')}${tr('최근 5년 신축', pct(p.nw || 0))}${p.st != null ? tr('지하철역', fmt(p.st) + 'm') : ''}
+      ${p.pl ? tr('빌라 대지 평당', `${fmt(p.pl)}만원 (최근 24개월 ${p.pn}건 중위)`) : ''}</table>
+    ${p.rel ? `<div style="color:#92400e;font-size:12px;margin-top:4px">과거 이력: ${p.rel}</div>` : ''}
+    ${s ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${GCOL[s.g - 1]};font-size:12px">지정된다면 진행 가능성 <b style="color:${GCOL[s.g - 1]};font-size:15px">${GL[s.g - 1]}</b> (초기 재개발 구역들과 비교, 구분력 약함)
+      <ul style="margin:0;padding-left:16px">${li(s.dn, '#15803d')}${li(s.up, '#b91c1c')}</ul></div>` : ''}
+    <div style="color:#9ca3af;font-size:10px;margin-top:4px">숫자로만 추린 곳입니다. 주민 동의·추진 움직임은 반영되지 않았고, 지정되지 않을 수 있습니다. 나중에 후보지가 되면 토지거래허가와 권리산정기준일이 새로 정해집니다.</div>`).addTo(map);
+  seat(at || b[0]);
+}
+function candPanel() {
+  const gu = $('cg')?.value ?? '', so = $('cs')?.value ?? 'g', hs = $('ch_rel')?.checked ?? false;
+  const v = { g: p => cgrade(p)?.p ?? 9, r: p => -p.r, hd: p => -p.hd, pl: p => p.pl ?? 9e9, st: p => p.st ?? 9e9 }[so];
+  const L = CD.filter(f => (!gu || f.properties.gu === gu) && (!hs || f.properties.rel)).sort((a, b) => v(a.properties) - v(b.properties));
+  const gus = [...new Set(CD.map(f => f.properties.gu))].sort(), o = (k, l, x) => `<option value="${k}" ${k === x ? 'selected' : ''}>${l}</option>`;
+  candShow(true);
+  $('panel').innerHTML = `<button class="x" onclick="candShow(false);$('panel').style.display='none'">×</button><h3>숨은 후보 ${L.length}곳</h3>
+    <div class="note" style="margin:0 0 6px">정비사업이 없는 곳 중 재개발 지정 요건(1만㎡ 이상, 노후 60% 이상, 과소필지 40% 이상 또는 호수밀도 60 이상)을 채우는 블록입니다. 공식 후보지가 아닙니다.</div>
+    <select id="cg" style="width:49%;padding:6px;margin-bottom:6px">${o('', '전체 구', gu)}${gus.map(g => o(g, g, gu)).join('')}</select>
+    <select id="cs" style="width:49%;padding:6px;margin-bottom:6px">${[['g', '진행 가능성 순'], ['r', '노후도 순'], ['hd', '호수밀도 순'], ['pl', '대지 평당가 낮은 순'], ['st', '역 가까운 순']].map(([k, l]) => o(k, l, so)).join('')}</select>
+    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="ch_rel" ${hs ? 'checked' : ''}> 과거에 해제된 적 있는 곳만</label>
+    ${L.slice(0, 100).map(f => { const p = f.properties, s = cgrade(p); return `<div class="zi" data-i="${p.i}">${s ? `<b style="color:${GCOL[s.g - 1]}">${GL[s.g - 1]}</b> ` : ''}<b>${p.n}</b> <span style="color:#6b7280">${p.gu} · ${p.ha}ha</span><br>
+      <span style="font-size:12px">${candLine(p)}</span><br><span style="color:#6b7280;font-size:11px">${[p.st != null ? `역 ${fmt(p.st)}m` : '', p.pl ? `대지 평당 ${fmt(p.pl)}만` : '', p.rel || ''].filter(Boolean).join(' · ')}</span></div>`; }).join('')}
+    ${L.length > 100 ? `<div class="note">앞 100곳만 표시</div>` : ''}<div class="note">주택접도율(40% 이하)로만 요건을 채우는 곳은 도로 폭 자료가 없어 빠져 있습니다. 경계는 골목을 이어 붙인 대략 범위입니다.</div>`;
+  closePop(); $('panel').style.display = 'block';
+  ['cg', 'cs', 'ch_rel'].forEach(id => $(id).onchange = candPanel);
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const f = CD[+el.dataset.i], c = f.geometry.coordinates[0]; fly(c[0]); candPopup(f); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+}
+function changePanel() {  // 지난 배포와 비교해 바뀐 구역
+  const L = CH?.log || [], col = { '단계': '#2563eb', '신규': '#16a34a', '빠짐': '#6b7280', '해제': '#dc2626' };
+  candShow(false);
+  $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>변경 소식</h3>
+    ${L.length ? L.map((c, i) => `<div class="zi" data-i="${i}"><span class="badge" style="background:${col[c.t] || '#6b7280'}">${c.t}</span> <b>${c.n}</b> <span style="color:#6b7280">${[c.gu, c.c].filter(Boolean).join(' · ')}</span><br>
+      <span style="font-size:12px">${c.t === '단계' ? `${c.fr || '미상'} → <b>${c.to || '미상'}</b>${c.bx ? ' <span style="color:var(--bad)">· 이제 매수 제한</span>' : ''}` : c.t === '신규' ? `새로 나타남 (${c.to || '단계 미상'})` : c.t === '빠짐' ? `목록에서 빠짐 (이전 ${c.fr || '미상'}) — 준공·해제·통합 등` : '정비구역 해제 고시'}</span> <span style="color:#9ca3af;font-size:11px">${c.d}</span></div>`).join('')
+      : `<div class="note">아직 바뀐 구역이 없습니다. ${CH?.since || ''}부터 매주 비교합니다.</div>`}
+    <div class="note">날짜는 이 지도가 변화를 발견한 날이며, 실제 인가일·고시일과 다를 수 있습니다.</div>`;
+  $('panel').style.display = 'block';
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const c = L[+el.dataset.i]; if (!c.x) return;
+    fly([c.x, c.y]); const z = Z.find(f => f.properties.n === c.n && (f.properties.gu || '') === c.gu); if (z) zonePopup(z); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+}
+$('cd').onclick = () => $('panel').style.display === 'block' && $('cg') ? (candShow(false), $('panel').style.display = 'none') : candPanel();
+$('sp').onclick = () => $('panel').style.display === 'block' && $('xc') ? $('panel').style.display = 'none' : specialPanel();
+$('ch').onclick = () => $('panel').style.display === 'block' && $('panel').querySelector('h3')?.textContent === '변경 소식' ? $('panel').style.display = 'none' : changePanel();
 $('rc').onclick = () => $('panel').style.display === 'block' && $('r_cap') ? $('panel').style.display = 'none' : recoPanel();
 $('zl').onclick = () => $('panel').style.display === 'block' && $('zf') ? $('panel').style.display = 'none' : zoneList();
 
@@ -541,7 +682,7 @@ function areaM2(poly) {
   return Math.abs(a / 2);
 }
 
-function showStats(rings, title = '선택 구역 분석', note = '') {  // rings: 외곽선 목록 (멀티폴리곤 구역도)
+function showStats(rings, title = '선택 구역 분석', note = '', kind = '') {  // rings: 외곽선 목록 (멀티폴리곤 구역도)
   const S = P.map(f => f.properties || f).filter(p => rings.some(r => inside(p.cx, p.cy, r)));
   const sum = (k, a = S) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const nb = sum('nb'), no = sum('no'), nu = sum('nu'), ha = rings.reduce((s, r) => s + areaM2(r), 0) / 1e4;
@@ -556,12 +697,17 @@ function showStats(rings, title = '선택 구역 분석', note = '') {  // rings
   const lts = byArea('lt', '미상');
   const ots = byArea('ot', '미상'), otKnown = ots.filter(([k]) => k !== '미상').reduce((s, [, v]) => s + v, 0);
   const rel = S.filter(p => p.lt === '종교'), sch = S.filter(p => p.lt === '학교');
-  const r = no / nb, ok = r >= AGING;
+  const r = no / nb, hd = sum('hd') / ha, sr = small / dae.length;
+  // 서울시 도시정비 조례 6조 (주택정비형 재개발): 1만㎡ 이상 + 노후 동수 60% 이상 + 과소필지 40% 이상·주택접도율 40% 이하·호수밀도 60 이상 중 하나
+  const must = [[ha >= 1, `면적 1만㎡ 이상 (${ha.toFixed(2)}ha)`], [r >= AGING, `노후도 60% 이상 (${pct(r)})`]], any = [[sr >= 0.4, `과소필지 40% 이상 (${pct(sr)})`], [hd >= 60, `호수밀도 60 이상 (${hd.toFixed(0)})`]];
+  const okm = must.every(x => x[0]), oka = any.some(x => x[0]), vd = okm && oka ? ['ok', '재개발 요건 충족'] : okm ? ['warn', '접도율 확인 필요'] : ['bad', '재개발 요건 미달'];
+  const chk = ([o, t]) => `<div style="color:var(--${o ? 'ok' : 'bad'})">${o ? '✓' : '✗'} ${t}</div>`;
   const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
   const h4 = t => `<div style="font-weight:600;margin-top:10px">${t}</div>`;
   $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>${title}</h3>
     <div style="margin-bottom:10px">노후도 <b style="font-size:20px">${pct(r)}</b>
-      <span class="badge" style="background:var(--${ok ? 'ok' : 'bad'})">${ok ? '요건 충족' : '요건 미달'} (기준 ${pct(AGING)})</span></div>
+      ${/재건축/.test(title + kind) ? '' : `<span class="badge" style="background:var(--${vd[0]})">${vd[1]}</span>
+      <div style="font-size:12px;margin-top:4px">${must.map(chk).join('')}<div style="color:var(--muted);margin-top:2px">아래 중 하나 이상</div>${any.map(chk).join('')}<div style="color:var(--muted)">– 주택접도율 40% 이하 (도로 폭 자료가 없어 계산 못 함)</div></div>`}</div>
     <table>
       ${row('구역 면적', `${fmt(Math.round(ha * 1e4))}㎡ (${ha.toFixed(2)}ha)`)}
       ${row('필지 수', fmt(S.length))}
@@ -569,7 +715,7 @@ function showStats(rings, title = '선택 구역 분석', note = '') {  // rings
       ${row('노후 · 미상', `${fmt(no)}동 · ${fmt(nu)}동`)}
       ${row('미상 포함 시 노후도', pct((no + nu) / nb))}
       ${row('노후 연면적 비율', pct(sum('oa') / sum('ta')))}
-      ${row('호수밀도', `${(nb / ha).toFixed(1)}동/ha`)}
+      ${row('호수밀도 (공동주택은 한 층 세대수로)', `${hd.toFixed(1)}/ha`)}
       ${row('과소필지 (대지 90㎡ 미만)', `${small} / ${dae.length} (${pct(small / dae.length)})`)}
       ${row('추정 토지등소유자', lo === hi ? `${fmt(lo)}명` : `${fmt(lo)} ~ ${fmt(hi)}명`)}
       ${row('현재 세대·가구 / 집합 호수', `${fmt(sum('hh'))} / ${fmt(sum('ho'))}`)}
@@ -592,7 +738,7 @@ async function polyStats(pi) {  // 구역 경계(ZP[pi]) 안 필지로 같은 �
   const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(c => c[0]);
   const xs = rings.flat().map(c => c[0]), ys = rings.flat().map(c => c[1]);
   await load([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
-  showStats(rings, `${zi != null ? Z[zi].properties.n : ZP[pi].properties.n} 구역 분석`, '토지이용계획상 경계 기준 (고시 도면과 다를 수 있음). ');
+  showStats(rings, `${zi != null ? Z[zi].properties.n : ZP[pi].properties.n} 구역 분석`, '토지이용계획상 경계 기준 (고시 도면과 다를 수 있음). ', zi != null ? Z[zi].properties.t || '' : '');
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
