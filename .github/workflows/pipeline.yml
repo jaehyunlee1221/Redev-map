@@ -54,8 +54,8 @@ jobs:
       - name: market                        # 모델용: 아파트 실거래·지하철역 (실패해도 지도 빌드는 계속)
         if: inputs.market != 'off'
         continue-on-error: true
-        timeout-minutes: 140
-        run: python -m pipeline.market 3000 120 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
+        timeout-minutes: 100
+        run: python -m pipeline.market 3000 90 2>&1 | tee market.log; exit ${PIPESTATUS[0]}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}

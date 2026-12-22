@@ -3,8 +3,8 @@
                  python -m pipeline.fetch test check            → 각 API가 되는지 점검만
   GitHub        python -m pipeline.fetch seeded bldgs          → data/raw/{시군구}/*_bldgs.json"""
 import threading
-from concurrent.futures import ThreadPoolExecutor
-import os, sys, time, subprocess
+from concurrent.futures import ThreadPoolExecutor, wait
+import os, sys, time, json, shutil, subprocess
 import numpy as np
 import requests
 import shapely
@@ -72,16 +72,48 @@ def ned(pnu, url=NED, **extra):  # 토지소유정보·토지이용계획·공�
         page += 1
 
 
-def bh(sgg, bjd):  # 건축물대장 표제부
-    out, page = [], 1
-    while True:
-        b = get(BH, serviceKey=DK, sigunguCd=sgg, bjdongCd=bjd, numOfRows=100, pageNo=page, _type='json')['response']
-        if b['header']['resultCode'] not in ('00', '0'): limit(b['header']); raise RuntimeError(f'건축물대장 {sgg}{bjd}: {b["header"]}')
-        items = (b['body'].get('items') or {}).get('item') or []
-        items = items if isinstance(items, list) else [items]
-        out += items
-        if not items or len(out) >= int(b['body']['totalCount']): return out
-        page += 1
+def bh_page(sgg, bjd, page):
+    """건축물대장 표제부 한 쪽(100건) → (전체 건수, 행)"""
+    b = get(BH, serviceKey=DK, sigunguCd=sgg, bjdongCd=bjd, numOfRows=100, pageNo=page, _type='json')['response']
+    if b['header']['resultCode'] not in ('00', '0'): limit(b['header']); raise RuntimeError(f'건축물대장 {sgg}{bjd}: {b["header"]}')
+    items = (b['body'].get('items') or {}).get('item') or []
+    return int(b['body']['totalCount']), items if isinstance(items, list) else [items]
+
+
+PAGES, PAGE_WORKERS, UNTIL = None, 12, float('inf')  # 쪽 요청을 나눠 받는 스레드 묶음 (여러 동이 같이 씀), 멈출 시각
+
+
+def bh(sgg, bjd):
+    """한 동의 건축물대장. 여러 쪽을 동시에 받고, 받은 쪽은 RAW/bldg_parts에 남겨 끊기면 다음 실행에 이어받음 (다 받으면 지움)"""
+    d = RAW / 'bldg_parts' / f'{sgg}{bjd}'
+
+    def one(page):
+        global UNTIL
+        f = d / f'{page}.json'
+        if f.exists() and time.time() - f.stat().st_mtime < DAYS['bldgs'] * 86400: return json.loads(f.read_text(encoding='utf-8'))
+        if time.time() > UNTIL: raise TimeoutError('시간 한도')
+        try: r = bh_page(sgg, bjd, page)
+        except Stop: UNTIL = 0; raise  # 호출 한도 → 남은 쪽도 더 부르지 않음
+        tmp = f.with_suffix('.tmp'); wr(tmp, r); tmp.replace(f)
+        return list(r)
+
+    d.mkdir(parents=True, exist_ok=True)
+    total, rows = one(1)
+    n = -(-total // 100)
+    if PAGES: res = [t.result() for t in as_completed_all([PAGES.submit(one, p) for p in range(2, n + 1)])]
+    else: res = [one(p) for p in range(2, n + 1)]
+    if any(t != total for t, _ in res):  # 받는 사이 건수가 바뀜 → 쪽이 밀렸을 수 있으니 이 동은 처음부터 다시
+        shutil.rmtree(d); raise RuntimeError(f'건축물대장 {sgg}{bjd}: 받는 중 전체 건수가 바뀜')
+    out = rows + [x for _, r in res for x in r]
+    shutil.rmtree(d)
+    if len(out) < total: raise RuntimeError(f'건축물대장 {sgg}{bjd}: {total}건 중 {len(out)}건만 받음')
+    return out
+
+
+def as_completed_all(ts):
+    """전부 끝날 때까지 기다린 뒤 순서대로 돌려줌 (하나가 실패해도 나머지 쪽은 받아서 남김)"""
+    wait(ts)
+    return ts
 
 
 def feat(f, nd=7, **props):  # 좌표 반올림 + 필요한 속성만 남김
@@ -149,9 +181,10 @@ def run(path, fn, days, ver=None):
 
 
 def bldgs_all(sggs, minutes):
-    """건축물대장: 동 단위로 4개씩 동시에, 정한 시간 안에서만. 한 번도 못 받은 동부터 → 못 받은 건 다음 실행에 이어받음 (예전 파일이 있으면 그걸로 지도를 만듦)"""
+    """건축물대장: 6개 동씩, 쪽은 12개까지 동시에, 정한 시간 안에서만. 한 번도 못 받은 동부터 → 못 받은 건 다음 실행에 이어받음 (예전 파일이 있으면 그걸로 지도를 만듦)"""
+    global PAGES, UNTIL
     until, st, lock = time.time() + minutes * 60, dict(ok=0, stop=None), threading.Lock()
-    todo = []
+    UNTIL, todo = until, []
     for sgg in sggs:
         for f in rd(sgg, 'dongs.json') or []:
             emd = f['properties']['emd_cd']
@@ -168,13 +201,15 @@ def bldgs_all(sggs, minutes):
         t0 = time.time()
         try: data = bh(sgg, emd[5:] + '00')
         except Stop as e: st['stop'] = f'일일 호출 한도 ({e})'; return
+        except TimeoutError: st['stop'] = f'시간 한도 {minutes}분'; return
         except Exception as e:
             with lock: ERR.append(f'{p.name}: {e}')
             return
         wr(p, data)
         with lock: st['ok'] += 1; print(f"  {st['ok']}/{len(todo)} {p.name} {len(data)}건, {time.time() - t0:.0f}초", flush=True)
 
-    with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
+    with ThreadPoolExecutor(PAGE_WORKERS) as PAGES, ThreadPoolExecutor(6) as ex: list(ex.map(one, todo))
+    PAGES = None
     print(f"건축물대장 {st['ok']}/{len(todo)}개 동 받음 · 실패 {len(ERR)}" + (f" · 중단: {st['stop']}" if st['stop'] else ''), flush=True)
     return st['ok'], st['stop']
 
@@ -233,7 +268,7 @@ def main(arg, mode):
 
 
 def collect(arg, mode):
-    if mode == 'bldgs': return bldgs_all(regions(arg), int(os.environ.get('BLDGS_MINUTES', 120)))
+    if mode == 'bldgs': return bldgs_all(regions(arg), int(os.environ.get('BLDGS_MINUTES', 190)))
     for sgg in regions(arg):
         if mode == 'vworld':
             run(SEED / sgg / 'dongs.json.gz', lambda: [feat(f, 6, **{k: f['properties'].get(k, '') for k in ('emd_cd', 'full_nm', 'emd_kor_nm')})

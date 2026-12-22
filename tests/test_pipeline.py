@@ -388,3 +388,31 @@ def test_bldgs_all(tmp_path, monkeypatch):
     def lim(*a): raise fetch.Stop('LIMIT')
     monkeypatch.setattr(fetch, 'bh', lim)
     assert '한도' in fetch.bldgs_all(['11200'], 5)[1]
+
+
+def test_bh_resume(tmp_path, monkeypatch):
+    """큰 동: 쪽을 나눠 받고, 중간에 실패하면 받은 쪽은 남겨 다음에 이어받음"""
+    from concurrent.futures import ThreadPoolExecutor
+    from pipeline import fetch
+    monkeypatch.setattr(fetch, 'RAW', tmp_path); monkeypatch.setattr(fetch, 'UNTIL', float('inf'))
+    calls, bad = [], {3}
+    def page(g, b, p):
+        calls.append(p)
+        if p in bad: raise RuntimeError('일시 오류')
+        return 450, [(p, i) for i in range(100 if p < 5 else 50)]
+    monkeypatch.setattr(fetch, 'bh_page', page)
+    def fails(kind):
+        try: fetch.bh('11110', '10100')
+        except kind: return True
+        return False
+    with ThreadPoolExecutor(3) as ex:
+        monkeypatch.setattr(fetch, 'PAGES', ex)
+        assert fails(RuntimeError) and sorted(calls) == [1, 2, 3, 4, 5]
+        bad.clear(); calls.clear()
+        out = fetch.bh('11110', '10100')
+    assert calls == [3] and len(out) == 450 and [x[0] for x in out[::100]] == [1, 2, 3, 4, 5] and not list((tmp_path / 'bldg_parts').iterdir())
+    monkeypatch.setattr(fetch, 'PAGES', None); monkeypatch.setattr(fetch, 'UNTIL', 0)
+    assert fails(TimeoutError)
+    def lim(*a): raise fetch.Stop('LIMIT')
+    monkeypatch.setattr(fetch, 'UNTIL', float('inf')); monkeypatch.setattr(fetch, 'bh_page', lim)
+    assert fails(fetch.Stop) and fetch.UNTIL == 0
