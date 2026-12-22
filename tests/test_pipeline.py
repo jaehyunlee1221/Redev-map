@@ -437,19 +437,27 @@ def test_discover(tmp_path, monkeypatch):
                 G.append(dict(properties=dict(pnu=pnu), geometry=sq(x, y, s)))
         return P, G
     A, B_, C = block(127.0, 37.6, 1, 1), block(127.01, 37.6, 2, 1), block(127.02, 37.6, 3, 0)
+    A[0][0].pop('ar')  # 실제 자료에는 면적이 없는 필지가 있음
     (tmp_path / 'p').mkdir()
     (tmp_path / 'p' / '1129010100.json').write_text(json.dumps(A[0] + B_[0] + C[0]))
     w = lambda n, d: (tmp_path / n).write_text(json.dumps(d))
     w('zonepoly.geojson', dict(features=[dict(geometry=sq(127.009, 37.599, 0.004))]))
     w('dongs.geojson', dict(features=[dict(properties=dict(c='1129010100', n='서울특별시 성북구 성북동'))]))
+    w('zones.geojson', dict(features=[]))
     w('released.json', [dict(n='옛구역', x=127.0008, y=37.6008, rd='2017-01-01')])
     monkeypatch.setattr(discover, 'OUT', tmp_path); monkeypatch.setattr(discover, 'RAW', tmp_path); monkeypatch.setattr(discover, 'regions', lambda a: ['11290'])
-    monkeypatch.setattr(discover, 'rd', lambda g, n: [dict(properties=dict(emd_cd='11290101'))] if n == 'dongs.json' else A[1] + B_[1] + C[1])
+    monkeypatch.setattr(discover, 'rd', lambda g, n: [dict(properties=dict(emd_cd='11290101'))] if n == 'dongs.json' else lu if n.endswith('_landuse.json') else A[1] + B_[1] + C[1])
+    lu = {}
     discover.main()
     fs = json.loads((tmp_path / 'cands.geojson').read_text())['features']
     assert len(fs) == 1
     p = fs[0]['properties']
     assert p['nb'] == 144 and p['r'] == 1 and p['gu'] == '성북구' and '옛구역' in p['rel'] and 1.5 < p['ha'] < 4
+    # 뉴타운(촉진지구): 가까운 곳에 진행 중인 사업이 있으면 뺌, 촉진지구가 아니면 그대로
+    w('zones.geojson', dict(features=[dict(geometry=dict(coordinates=[127.0035, 37.6008]), properties={})]))
+    discover.main(); assert len(json.loads((tmp_path / 'cands.geojson').read_text())['features']) == 1
+    lu.update({'_c': {'UZ': '재정비촉진지구'}, **{q['p']: [['UZ', '1']] for q in A[0]}})
+    discover.main(); assert not json.loads((tmp_path / 'cands.geojson').read_text())['features']
 
 
 def test_changes(tmp_path, monkeypatch):
