@@ -72,14 +72,15 @@ def trades(kind, months=24):
     for p in (RAW / kind).glob('*/*.json'):
         if int(p.stem) < ym0: continue
         for r in json.loads(p.read_text(encoding='utf-8')):
-            if not r.get('cdealType'): r['_ym'] = int(p.stem); yield p.parent.name, r
+            if not r.get('cdealType'): r['_ym'] = int(p.stem); r['_sgg'] = p.parent.name; yield p.parent.name, r
 
 
 def odd(T, apt, every):
     """거래 목록 T에서 평당가가 구역 중간값의 절반 미만·2.5배 초과인 거래 번호 (지분·특수관계 거래, 반지하 등으로 짐작) → 기본 선택에서 뺌. every=구역 전체 거래의 평당가"""
     if len(every) < 5: return []
     m = statistics.median(every)
-    unit = lambda t: t[2] / t[3] if apt else t[2] / t[4] if t[4] else None
+    pr = lambda t: t[14] if len(t) > 14 else t[2]
+    unit = lambda t: pr(t) / t[3] if apt else pr(t) / t[4] if t[4] else None
     return [j for j, t in enumerate(T) if unit(t) and not .5 <= unit(t) / m <= 2.5]
 
 
@@ -91,6 +92,8 @@ def sorted_first(zs):
 
 def main():
     from .gongsi import load, match
+    from .index import build
+    now = dict(villa=build('rh'), apt=build('rtms'))  # 오래된 거래 → 지금 시세 배율
     loc = Locator()
     gu = {p10[:5]: g for (g, _), p10 in loc.dong.items()}
     props = {}
@@ -153,21 +156,22 @@ def main():
             # 전세: 같은 건물(지번)·전용 ±3㎡ 가장 최근 → 없으면 구역 안 전용 ±3㎡ 가장 최근
             js = next(((rr, 1) for rr, pp in rent if pp == pnu and abs(num(rr['excluUseAr']) - e) <= 3), None) \
                 or next(((rr, 0) for rr, _ in rent if abs(num(rr['excluUseAr']) - e) <= 3), None)
+            up = now['apt' if apt else 'villa'](r['_sgg'], r['_ym'])
             hp = match(load(pnu), e, r.get('floor')) if pnu else None  # 공동주택 공시가격 (pipeline/gongsi.py)
             if pnu: want.setdefault(pnu, len(want))
             T.append([r['_ym'], int(r.get('dealDay') or 0), num(r['dealAmount']), e, round(la, 1) if la else None, q.get('gj'), r.get('floor') or '',
                       (r.get('aptNm') or r.get('mhouseNm') or '').strip(), num(js[0]['deposit']) if js else None, js[0]['_ym'] if js else None, js[1] if js else None,
-                      int(num(r.get('buildYear'))) or None, *(hp or ())])
-        every = [num(r['dealAmount']) / d for r, _ in buy if (d := num(r['excluUseAr']) if apt else num(r.get('landAr'))) and (apt or 5 <= d <= 200)]
+                      int(num(r.get('buildYear'))) or None, *(hp or (None, None)), round(num(r['dealAmount']) * up / 100) * 100])
+        every = [num(r['dealAmount']) * now['apt' if apt else 'villa'](r['_sgg'], r['_ym']) / d for r, _ in buy if (d := num(r['excluUseAr']) if apt else num(r.get('landAr'))) and (apt or 5 <= d <= 200)]
         x = odd(T, apt, every)
         t0 = T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=len(buy), nj=len(rent), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
-                           pr=t0[2], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12] if len(t0) > 12 else None, of=p.get('of'), t=T, **(dict(x=x) if x else {}))
+                           pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], of=p.get('of'), t=T, **(dict(x=x) if x else {}))
     (OUT / 'gongsi_want.json').write_text(json.dumps(list(want)), encoding='utf-8')  # PC(collect.bat)가 이 목록을 보고 공시가격을 받음
     out = {k: out[k] for k in sorted(out, key=int)}
-    print(f"공시가격이 붙은 거래 {sum(len(t) > 12 for o in out.values() for t in o['t'])} / 거래 {sum(len(o['t']) for o in out.values())} (지번 {len(want)}곳)", flush=True)
+    print(f"공시가격이 붙은 거래 {sum(bool(t[12]) for o in out.values() for t in o['t'])} / 거래 {sum(len(o['t']) for o in out.values())} (지번 {len(want)}곳)", flush=True)
     for k in ('villa', 'apt'):
-        v = sorted(t[2] / t[12] for o in out.values() if o['k'] == k for t in o['t'] if len(t) > 12 and t[12])
+        v = sorted(t[2] / t[12] for o in out.values() if o['k'] == k for t in o['t'] if t[12])
         if v: print(f'  {k} 실거래가 ÷ 공시가격: 중위 {v[len(v) // 2]:.2f}배 (10% {v[len(v) // 10]:.2f} ~ 90% {v[len(v) * 9 // 10]:.2f}, {len(v)}건)', flush=True)
     cf = OUT / 'cands.geojson'
     if cf.exists() and src['rh']:  # 구역 밖 후보 블록: 최근 24개월 빌라 대지 평당 매매가 중위 (신축 제외: 준공 10년 이내)
@@ -181,7 +185,7 @@ def main():
             if len(v) >= 3: c['properties'].update(pl=round(statistics.median(v)), pn=len(v))
         cf.write_text(json.dumps(cs, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     meta = dict(asof=str(date.today()), gaps=gaps, to_cs={k: v for k, (v, _) in rem_log.items()}, build_y=BUILD_Y, pre_y=PRE_Y,
-                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 24개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도, 공시가격, 공시연도]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
+                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 24개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도, 공시가격, 공시연도, 지금 시세로 환산한 금액]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
     (OUT / 'zinvest.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"투자 기초 숫자 {len(out)}곳 (빌라 {sum(v['k'] == 'villa' for v in out.values())} · 아파트 {sum(v['k'] == 'apt' for v in out.values())} · 전세 있음 {sum(1 for v in out.values() if v['js'])})", flush=True)
     print('  단계 사이 중위 기간(년):', gaps, flush=True)

@@ -653,3 +653,17 @@ def test_gongsi_collect(tmp_path, monkeypatch):
     assert gongsi.collect() == 2 and calls.count('2' * 19) == 2
     calls.clear(); assert not gongsi.collect() and not calls
     assert gongsi.rd('', 'gongsi.json')['1' * 19]['u'] == [[50.0, 1, 15000, y]]
+
+
+def test_index(tmp_path, monkeypatch):
+    """시점수정: 같은 건물 거래끼리만 비교하므로 비싼 건물이 나중에 많이 팔려도 지수가 뛰지 않음"""
+    import json, random
+    from pipeline import index
+    monkeypatch.setattr(index, 'RAW', tmp_path)
+    rnd = random.Random(0)
+    for k in range(12):
+        L = [dict(umdNm='가', jibun=str(j), aptNm='A', dealAmount=f'{round((20000 if j < 40 else 80000) * 1.02 ** k * rnd.uniform(.97, 1.03)):,}', excluUseAr='60') for j in range(80) if rnd.random() < (.7 if (j < 40) == (k < 6) else .3)]
+        p = tmp_path / 'rh' / '11110' / f'2026{k + 1:02d}.json'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(L), encoding='utf-8')
+    f = index.build('rh')
+    assert abs(f('11110', 202601) - 1.02 ** 10.5) < .04 and abs(f('11110', 202612) - 1) < .03 and f('99999', 202601) > 1.1
+    assert index.build('rtms')('11110', 202601) == 1.0
