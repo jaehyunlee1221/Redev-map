@@ -89,7 +89,7 @@ def main():
         allp.append(g)
         if 'zi' in q:
             polys.setdefault(q['zi'], g)
-            if q.get('approx') or q.get('sus') or q.get('cut'): rough.add(q['zi'])
+            if any(q.get(k) for k in ('approx', 'sus', 'cut')) or q.get('fs') in ('제한', '촉진'): rough.add(q['zi'])
     trees = {k: STRtree([p for p, _ in L]) for k, L in src.items() if L}
     ptree = STRtree(allp) if allp else None
     out, code = {}, {g: p10[:5] for (g, _), p10 in loc.dong.items()}

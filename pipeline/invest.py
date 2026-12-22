@@ -83,7 +83,14 @@ def odd(T, apt, every):
     return [j for j, t in enumerate(T) if unit(t) and not .5 <= unit(t) / m <= 2.5]
 
 
+def sorted_first(zs):
+    """공시가격을 먼저 받을 순서: 도심복합·역세권 장기전세 → 고시 있는 구역 → 이른 단계의 재개발 → 나머지. (구역 번호는 그대로)"""
+    k = lambda t: (t[1]['properties'].get('c') not in ('도심복합', '역세권장기전세'), 'of' not in t[1]['properties'], t[1]['properties'].get('c') in SMALL, t[1]['properties'].get('si', -1))
+    return sorted(enumerate(zs), key=k)
+
+
 def main():
+    from .gongsi import load, match
     loc = Locator()
     gu = {p10[:5]: g for (g, _), p10 in loc.dong.items()}
     props = {}
@@ -115,11 +122,12 @@ def main():
         q = f['properties']
         if 'zi' in q:
             polys.setdefault(q['zi'], shape(f['geometry']))
-            if q.get('approx') or q.get('sus'): rough.add(q['zi'])
+            if any(q.get(k) for k in ('approx', 'sus', 'cut')) or q.get('fs') in ('제한', '촉진'): rough.add(q['zi'])
     step, rem, gaps, rem_log = stage_gaps()
     med = lambda v: round(statistics.median(v)) if v else None
-    out = {}
-    for i, f in enumerate(zs):
+    out, want = {}, {}
+    for i, f in enumerate(sorted_first(zs)):
+        i, f = f
         p = f['properties']
         if p.get('si', -1) >= 7 or p.get('c') in ('모아타운', '역세권활성화', '역세권안심주택'): continue
         g = polys.get(i) or circle(*f['geometry']['coordinates'], DEFAULT_AREA)  # 경계도 면적도 모르면 정비구역 중위 면적(3ha) 원
@@ -145,14 +153,19 @@ def main():
             # 전세: 같은 건물(지번)·전용 ±3㎡ 가장 최근 → 없으면 구역 안 전용 ±3㎡ 가장 최근
             js = next(((rr, 1) for rr, pp in rent if pp == pnu and abs(num(rr['excluUseAr']) - e) <= 3), None) \
                 or next(((rr, 0) for rr, _ in rent if abs(num(rr['excluUseAr']) - e) <= 3), None)
+            hp = match(load(pnu), e, r.get('floor')) if not apt and pnu else None  # 공동주택 공시가격 (pipeline/gongsi.py)
+            if not apt and pnu: want.setdefault(pnu, len(want))
             T.append([r['_ym'], int(r.get('dealDay') or 0), num(r['dealAmount']), e, round(la, 1) if la else None, q.get('gj'), r.get('floor') or '',
                       (r.get('aptNm') or r.get('mhouseNm') or '').strip(), num(js[0]['deposit']) if js else None, js[0]['_ym'] if js else None, js[1] if js else None,
-                      int(num(r.get('buildYear'))) or None])
+                      int(num(r.get('buildYear'))) or None, *(hp or ())])
         every = [num(r['dealAmount']) / d for r, _ in buy if (d := num(r['excluUseAr']) if apt else num(r.get('landAr'))) and (apt or 5 <= d <= 200)]
         x = odd(T, apt, every)
         t0 = T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=len(buy), nj=len(rent), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
-                           pr=t0[2], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], t=T, **(dict(x=x) if x else {}))
+                           pr=t0[2], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12] if len(t0) > 12 else None, of=p.get('of'), t=T, **(dict(x=x) if x else {}))
+    wf = RAW / 'gongsi_want.json'; wf.parent.mkdir(parents=True, exist_ok=True); wf.write_text(json.dumps(list(want)), encoding='utf-8')
+    out = {k: out[k] for k in sorted(out, key=int)}
+    print(f"공시가격이 붙은 거래 {sum(len(t) > 12 for o in out.values() for t in o['t'])} / 빌라 거래 {sum(len(o['t']) for o in out.values() if o['k'] == 'villa')} (지번 {len(want)}곳)", flush=True)
     cf = OUT / 'cands.geojson'
     if cf.exists() and src['rh']:  # 구역 밖 후보 블록: 최근 24개월 빌라 대지 평당 매매가 중위 (신축 제외: 준공 10년 이내)
         cs, tree = json.loads(cf.read_text(encoding='utf-8')), STRtree([pt for pt, _, _ in src['rh']])
@@ -165,7 +178,7 @@ def main():
             if len(v) >= 3: c['properties'].update(pl=round(statistics.median(v)), pn=len(v))
         cf.write_text(json.dumps(cs, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     meta = dict(asof=str(date.today()), gaps=gaps, to_cs={k: v for k, (v, _) in rem_log.items()}, build_y=BUILD_Y, pre_y=PRE_Y,
-                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 24개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
+                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 24개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도, 공시가격, 공시연도]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
     (OUT / 'zinvest.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"투자 기초 숫자 {len(out)}곳 (빌라 {sum(v['k'] == 'villa' for v in out.values())} · 아파트 {sum(v['k'] == 'apt' for v in out.values())} · 전세 있음 {sum(1 for v in out.values() if v['js'])})", flush=True)
     print('  단계 사이 중위 기간(년):', gaps, flush=True)
@@ -173,7 +186,21 @@ def main():
     sanity(out, zs)
 
 
-LAND, RATIO, MEM, BLD = 1.3, 100, 60, 220  # 지도 기본 가정과 같게: 토지 감정 배수, 비례율 %, 조합원분양가/신축 시세 %, 건물 재조달 단가(만원/㎡)
+# 지도 기본 가정과 같게. 정비계획 고시문(data/notices.json)의 종전자산 추정 방식:
+#   토지 = 공시지가 × 보정률(2.0~2.4) + 건물 / 빌라 = 공동주택 공시가격 × 보정률(1.65~2.5) / 재건축 아파트 = 시세 (공시가격이면 × 1.46)
+LAND, KH, KHA, RATIO, MEM, MEMA, BLD = 2.1, 2.0, 1.46, 100, 60, 73, 220  # MEM·MEMA: 조합원분양가/주변 신축 시세 % (재개발·재건축)
+
+
+def appraise(b):
+    """종전자산 추정 (만원). 빌라는 감정평가도 거래사례와 비교하므로 실거래가보다 높게는 안 봄"""
+    if b['k'] == 'apt': return b['pr']
+    of = b.get('of') or {}
+    if b.get('hp'): a = b['hp'] * of.get('kh', KH)
+    elif b.get('la') and b.get('gj'):
+        age = date.today().year - b['by'] if b.get('by') else 40
+        a = b['la'] * b['gj'] * of.get('kl', LAND) / 1e4 + b['ex'] * 1.25 * BLD * max(0.1, 1 - age / 50)
+    else: return None
+    return min(a, b['pr'])
 
 
 def irr(cf):
@@ -195,16 +222,18 @@ def flows(pr, js, share, val, yr):
 
 def calc(b, v, u=84):
     """지도(site/index.html invest())와 같은 계산 — 로그 점검용
-    감정가 = 대지지분 × 공시지가 × 배수 + 건물(전용×1.25 × 단가 × 잔존율) / 권리가액 = 감정가 × 비례율
-    조합원분양가 = 같은 평형 주변 신축 시세 × MEM / 총투자금 = 프리미엄 + 조합원분양가 / 안전마진 = 신축 시세 − 총투자금"""
-    if not b.get('pr') or not v or not (b.get('la') and b.get('gj')): return None
-    age = date.today().year - b['by'] if b.get('by') else 40
-    right = (b['la'] * b['gj'] * LAND / 1e4 + b['ex'] * 1.25 * BLD * max(0.1, 1 - age / 50)) * RATIO / 100
+    권리가액 = appraise() × 비례율(고시된 추정비례율 우선)
+    조합원분양가 = 고시된 값, 없으면 같은 평형 주변 신축 시세 × MEM / 총투자금 = 프리미엄 + 조합원분양가 / 안전마진 = 신축 시세 − 총투자금"""
+    a = appraise(b) if b.get('pr') and v else None
+    if a is None: return None
+    of = b.get('of') or {}
+    right = a * of.get('r', RATIO) / 100
     val = v.get(f'v{u}') or v['v84']
-    total = b['pr'] - right + val * MEM / 100
+    sale = of.get(f's{u}') or val * (MEMA if b['k'] == 'apt' else MEM) / 100
+    total = b['pr'] - right + sale
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,
-                gain=val - total, ann=irr(flows(b['pr'], b.get('js'), val * MEM / 100 - right, val, yr)), yr=yr)
+                gain=val - total, ann=irr(flows(b['pr'], b.get('js'), sale - right, val, yr)), yr=yr)
 
 
 def sanity(out, zs):

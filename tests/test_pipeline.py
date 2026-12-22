@@ -587,3 +587,40 @@ def test_odd_trade():
     from pipeline.invest import odd
     T = [[202611, 1, 22600, 40, 42], [202610, 1, 85000, 52, 25], [202609, 1, 70000, 50, 26]]
     assert odd(T, False, [t[2] / t[4] for t in T] + [3000, 2900]) == [0] and odd(T, False, [500, 3000]) == [] and odd([[202611, 1, 9000, 50, None]], False, [3000] * 6) == []
+
+
+def test_gongsi_appraise():
+    """권리가액: 빌라는 공시가격 × 보정률(고시값 우선)·실거래 상한, 재건축 아파트는 시세"""
+    from pipeline import gongsi
+    from pipeline.invest import appraise, calc
+    y = __import__('time').localtime().tm_year
+    pr = [dict(mgmBldrgstPk='1', stdDay=f'{y - 5}0101', hsprc='100000000'), dict(mgmBldrgstPk='1', stdDay=f'{y}0101', hsprc='200000000'), dict(mgmBldrgstPk='2', stdDay=f'{y}0101', hsprc='300000000')]
+    ar = [dict(mgmBldrgstPk='1', exposPubuseGbCd='1', area='59.9', flrNo='2'), dict(mgmBldrgstPk='1', exposPubuseGbCd='2', area='10'), dict(mgmBldrgstPk='2', exposPubuseGbCd='1', area='59.9', flrNo='3')]
+    us = gongsi.units(pr, ar)
+    assert gongsi.match(us, 60, '3') == (30000, y) and gongsi.match(us, 60, '2') == (20000, y) and gongsi.match(us, 84, '2') is None
+    b = dict(k='villa', pr=70000, ex=60, la=30, gj=4000000, by=1995)
+    assert appraise(dict(b, hp=30000)) == 60000 and appraise(dict(b, hp=30000, of=dict(kh=1.65))) == 49500 and appraise(dict(b, hp=50000)) == 70000
+    assert 25200 < appraise(b) < 35000 and appraise(dict(k='apt', pr=120000, ex=84)) == 120000
+    r = calc(dict(b, hp=30000, yr=8, of=dict(r=90, s84=100000)), dict(v84=200000))
+    assert r['right'] == 54000 and r['total'] == 70000 - 54000 + 100000 and r['gain'] == 84000
+
+
+def test_fill_polys(monkeypatch):
+    from pipeline import redev
+    from shapely.geometry import box, mapping, shape
+    sq = lambda x, w: box(x, 37.55, x + w, 37.551)
+    feats = [dict(geometry=dict(type='Point', coordinates=[c, 37.5505]), properties=dict(n=n, s='', si=-1, gu='가구', **k)) for c, n, k in
+             ((127.001, '후보', {}), (127.0115, '둘중1', dict(ba=17000)), (127.0135, '둘중2', dict(ba=17000)), (127.021, '면적다름', dict(ba=90000)))]
+    ps = {'제한': [sq(127.0, .002), sq(127.0105, .004), sq(127.02, .002)]}
+    polys = [dict(type='Feature', geometry=mapping(sq(127.05, .001)), properties=dict(n='기존'))]
+    assert redev.fill_polys(polys, feats, ps, None, {}, 0) == 3
+    got = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
+    assert set(got) == {0, 1, 2} and got[1]['properties']['cut'] == 1 and shape(got[1]['geometry']).intersection(shape(got[2]['geometry'])).area < 1e-12
+
+
+def test_notices():
+    import re as _re
+    from pipeline import redev
+    F = [dict(properties=dict(n=n, gu=g, a=a, si=0)) for n, g, a in (('효창공원앞역세권', '용산구', ''), ('자양4동A구역주택재개발사업', '광진구', ''), ('다른곳', '용산구', ''))]
+    redev.add_notices(F)
+    assert F[0]['properties']['of']['s84'] == 169605 and F[0]['properties']['ba'] == 103402.7 and F[1]['properties']['of']['kh'] == 2.5 and 'of' not in F[2]['properties']

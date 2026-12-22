@@ -126,6 +126,9 @@ LU_KIND = {  # 토지이용계획 이름 → 경계 종류. 시장·환경정비
 KIND_LABEL = {'정비': '정비구역', '모아타운': '모아타운 관리지역', '소규모': '소규모정비 사업구역', '도심복합': '도심 공공주택 복합지구'}
 
 
+LU_KIND.update({'개발행위허가제한지역': '제한', '건축허가·착공제한지역': '제한', '재정비촉진지구': '촉진', '재정비촉진지구기타': '촉진'})  # 고시 경계가 없는 구역의 범위 추정용 (fill_polys)
+
+
 def lu_parcels(loc):
     """토지이용계획 → 경계 종류별 필지 도형 {종류: [shape]} (3=접합(경계에 닿기만) 제외)"""
     out = {}
@@ -274,6 +277,74 @@ def add_dosim(pp, feats, loc):
     print(f'  도심복합 사업 {len(i0)}곳 (토지이용계획 경계 {hit}곳) · 이름 모르는 경계 {none} · 위치 모름 {miss}', flush=True)
 
 
+def fill_polys(polys, feats, ps, loc, areas, n0):
+    """고시 경계가 없는(또는 의심스러운) 구역에 근거 있는 경계를 붙임. fs='단지'|'제한'|'촉진' → 채운 수
+      단지: 아파트 재건축 → 주소 지번의 필지 (세대당 대지 25~200㎡일 때만. 작으면 단지 일부 필지)
+      제한: 후보지로 뽑히면 지정하는 개발행위·건축허가 제한지역 (기존 경계와 겹치는 필지는 뺌)
+      촉진: 뉴타운(재정비촉진지구)에서 다른 구역을 뺀 나머지
+      제한·촉진은 공고 면적의 0.6~1.6배일 때만. 여러 구역이 한 덩어리면 면적 비율로 나눔(cut). 면적을 모르면 구역이 하나뿐인 0.5~20ha 덩어리만"""
+    from .released import norm
+    from .rules import is_apt, SMALL
+    from .features import m_per_deg
+    m2 = lambda g: g.area * m_per_deg(g.centroid.y)[0] * m_per_deg(g.centroid.y)[1]
+    of = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
+    need = [i for i, f in enumerate(feats) if f['properties'].get('si', -1) < 7 and f['properties'].get('c') not in SMALL and f['properties'].get('loc') != '대략 위치'
+            and (i not in of or any(of[i]['properties'].get(k) for k in ('sus', 'approx')))]
+    A = lambda i: feats[i]['properties'].get('ba') or (areas.get(norm(feats[i]['properties'].get('n'))) if i < n0 else None)
+    cnt, done = {}, set()
+
+    def put(i, g, fs, cut=False):
+        p = feats[i]['properties']
+        n = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: p[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in p}, 'zi': i, 'fs': fs, **({'cut': 1} if cut else {})})
+        if i in of: polys[next(k for k, f in enumerate(polys) if f is of[i])] = n
+        else: polys.append(n)
+        done.add(i); cnt[fs] = cnt.get(fs, 0) + 1
+    for i in need:
+        p = feats[i]['properties']
+        if not is_apt(p) or not p.get('eh') or not p.get('a'): continue
+        G = []
+        for a in re.split(r'[,·]| 외', p['a'].replace(p.get('gu', '') + ' ', '')):
+            _, p10, san, bun, ji = loc.split(p.get('gu'), a if re.search('[가-힣]', a) else re.split(r'\d', p['a'].replace(p.get('gu', '') + ' ', ''))[0] + a)
+            f = loc.parcels(p10).get(f'{p10}{"2" if san else "1"}{bun:04d}{ji or 0:04d}') if p10 and bun else None
+            if f: G.append(shape(f['geometry']))
+        if G and 25 <= m2(u := unary_union(G)) / p['eh'] <= 200: put(i, u, '단지')
+    known = [shape(f['geometry']) for f in polys if not any(f['properties'].get(k) for k in ('approx', 'sus'))]
+    kt = STRtree(known) if known else None
+    for fs in ('제한', '촉진'):
+        L = [g for g in ps.get(fs, []) if kt is None or not len(kt.query(g.representative_point(), predicate='within'))]
+        if not L: continue
+        bl = unary_union([g.buffer(3e-5) for g in L]); bl = list(getattr(bl, 'geoms', [bl])); bt = STRtree(bl)
+        grp = {}
+        for i in need:
+            if i in done: continue
+            pt = Point(feats[i]['geometry']['coordinates']); j = int(bt.nearest(pt))
+            if bl[j].distance(pt) * 1e5 <= 40: grp.setdefault(j, []).append(i)
+        for j, I in grp.items():
+            g = bl[j]; xy = [feats[i]['geometry']['coordinates'] for i in I]; ar = [A(i) for i in I]
+            if len(I) == 1 and not ar[0]:
+                eh = feats[I[0]]['properties'].get('eh')
+                if fs == '제한' and 5000 <= m2(g) <= 200000 and (not eh or 40 <= eh / (m2(g) / 1e4) <= 900): put(I[0], g, fs)
+                continue
+            if not all(ar): continue
+            for i, a, h in zip(I, ar, split_poly(g, [(*c, a) for c, a in zip(xy, ar)]) if len(I) > 1 else [g]):
+                if not h.is_empty and .6 <= m2(h) / a <= 1.6: put(i, h, fs, len(I) > 1)
+    left = [feats[i]['properties']['n'] for i in need if i not in done]
+    print(f"경계 채움 {cnt} · 아직 고시 경계 없음 {len(left)}곳 (원으로 표시하거나 점만)", flush=True)
+    return len(done)
+
+
+def add_notices(feats):
+    """정비계획 고시문의 사업성 추정(비례율·조합원 분양가·보정률)을 이름으로 구역에 붙임 → properties.of"""
+    hit = []
+    for n in json.loads((ROOT / 'data' / 'notices.json').read_text(encoding='utf-8'))['n']:
+        c = [f['properties'] for f in feats if f['properties'].get('gu') == n['gu'] and f['properties'].get('si', -1) < 8 and re.search(n['m'], f"{f['properties']['n']} {f['properties'].get('a', '')}".replace('  ', ' '))]
+        for p in c:
+            p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'mk', 'd', 'no', 'u') if k in n}
+            if n.get('ar') and not p.get('ba'): p['ba'] = n['ar']
+        hit.append(f"{n['m'].split('|')[0]}→{[p['n'] for p in c]}")
+    print('고시문 사업성 추정 연결:', hit, flush=True)
+
+
 def check_polys(polys, feats, n0, areas):
     """찾은 경계가 고시 면적과 크게 다르면(0.4배 미만·2.5배 초과) 같은 면적의 추정 원으로 바꾸고,
     고시 면적을 모르는데 계획 세대 밀도가 말이 안 되면(ha당 60 미만·1,500 초과) sus=1 '경계 의심' 표시 → 바꾼 이름 목록"""
@@ -418,7 +489,9 @@ def main():
         polys += pp
         print(f'  {KIND_LABEL[kd]} 경계 {len(pp)}개 (사업과 매칭 {len(rp)}개)', flush=True)
     from .features import circle, zone_areas as _za
+    add_notices(feats)
     fixed = check_polys(polys, feats, n0, _za())
+    fill_polys(polys, feats, ps, loc, _za(), n0)
     # 경계가 없는 사업(신통 대상지·초기 구역 등): 면적을 알면 같은 면적의 원을 '추정 범위'로 (approx=1, 지도에 점선·연하게)
     has = {f['properties']['zi'] for f in polys if 'zi' in f['properties']}
     areas, napx, known = zone_areas(), 0, [shape(f['geometry']) for f in polys]

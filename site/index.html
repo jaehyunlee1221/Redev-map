@@ -388,13 +388,13 @@ function sourceHtml(i) {
   const p = Z[i].properties, B = ZP.find(x => x.properties.zi === i)?.properties, nt = p.nt || [], last = nt[nt.length - 1], ds = p.c === '도심복합';
   const tag = k => `<span style="font-size:10px;color:#fff;background:${TG[k][1]};border-radius:3px;padding:0 4px">${TG[k][0]}</span>`;
   const R = [['단계', ds ? (last ? (last[4] ? 'o' : 'p') : 'n') : 'o', ds ? (last ? `${last[1]}${last[0] ? ' ' + last[0] : ''}${last[2] ? ' · ' + last[2] : ''}` : '확인된 공고 없음') : p.c || p.pd ? '서울플랜+ 사업 현황' : '서울시 도시정비사업 통계 (분기 갱신)'],
-    ['경계', !B ? 'n' : B.approx || B.cut || B.sus ? 'e' : 'o', !B ? '경계 자료 없음' : B.approx ? '아직 고시된 경계가 없어 면적만큼 그린 원' : B.cut ? '붙어 있는 구역을 면적으로 나눈 경계' : B.sus ? '면적과 세대수가 맞지 않아 의심' : '토지이용계획(브이월드)에 등재된 필지'],
+    ['경계', !B ? 'n' : B.approx || B.cut || B.sus || ['제한', '촉진'].includes(B.fs) ? 'e' : 'o', !B ? '경계 자료 없음' : B.approx ? '아직 고시된 경계가 없어 면적만큼 그린 원' : B.fs === '단지' ? '아파트 단지 필지 (주소 지번)' : B.fs === '제한' ? `개발행위·건축허가 제한지역으로 추정한 경계${B.cut ? ' (여러 구역을 나눔)' : ''}` : B.fs === '촉진' ? '뉴타운에서 다른 구역을 뺀 추정 경계' : B.cut ? '붙어 있는 구역을 면적으로 나눈 경계' : B.sus ? '면적과 세대수가 맞지 않아 의심' : '토지이용계획(브이월드)에 등재된 필지'],
     p.ba ? ['면적', p.bae ? 'c' : ds && !nt.some(x => x[4]) ? 'p' : 'o', p.bae ? '공고 면적을 몰라 경계로 잰 값' : ds ? '지구 공고·보도' : '사업 현황 자료'] : null,
     p.bh || p.pu ? ['계획 세대', ds && !nt.some(x => x[4]) ? 'p' : 'o', '계획 단계 숫자라 바뀔 수 있음'] : null,
     ZR?.z?.[i] ? ['평당가', 'c', `국토부 실거래 ${pplOf(i)?.[3] ?? ZR.z[i].n}건 (${ZR.meta.asof} 기준)`] : null,
     ZV?.z?.[i] ? ['완공 후 가치', 'c', `주변 신축 실거래${ZV.meta.bt ? `, 시험 오차 중간값 ±${(ZV.meta.bt.mape * 100).toFixed(0)}%` : ''}`] : null,
     ZX?.[i]?.ow || ZS?.own?.[i] ? ['소유자 수', 'e', '건축물대장 호수와 필지로 추정 (공식 명부 아님)'] : null,
-    ZI?.z?.[i] ? ['투자 계산', 'e', '감정가·분양가는 가정값. 바꿔서 다시 계산할 수 있음'] : null].filter(Boolean);
+    ZI?.z?.[i] ? p.of ? ['투자 계산', 'o', `비례율${p.of.s84 ? '·조합원 분양가' : ''}는 <a href="${p.of.u}" target="_blank" rel="noopener">${p.of.no}</a>의 추정치, 나머지는 가정`] : ['투자 계산', 'e', '감정가·분양가는 가정값. 바꿔서 다시 계산할 수 있음'] : null].filter(Boolean);
   return `<details style="margin-top:8px;font-size:12px"><summary style="cursor:pointer">자료 출처 ${[...new Set(R.map(r => r[1]))].map(tag).join(' ')}</summary>
     <table style="width:100%;font-size:11px">${R.map(([n, k, t]) => `<tr><td style="white-space:nowrap;vertical-align:top;padding-right:6px">${tag(k)} ${n}</td><td style="color:#4b5563">${t}</td></tr>`).join('')}</table></details>`;
 }
@@ -403,15 +403,34 @@ function noticeHtml(p) {  // 도심복합: 고시·공고 이력 (번호를 확�
   return `<div style="margin-top:6px;font-size:12px">${p.nt.map(([d, n, no, u, ok]) => `<div style="padding:2px 0"><span style="color:#6b7280">${d || '날짜 미확인'}</span> ${n} <a href="${u}" target="_blank" rel="noopener" style="font-size:11px">${no || '보도·정리 자료'}</a>${ok ? '' : ' <span style="font-size:10px;color:#ca8a04">고시 번호 미확인</span>'}</div>`).join('')}${p.nx ? `<div style="color:#92400e">다음: ${p.nx}</div>` : ''}</div>`;
 }
 // ---------- 투자 계산 (가정값은 브라우저에 저장, '투자 가정'에서 변경) ----------
-const ADEF = { land: 1.3, bld: 220, ratio: 100, mem: 60 };  // 토지 감정가/공시지가 배수, 건물 재조달 단가(만원/㎡), 비례율(%), 조합원 분양가/주변 신축 같은 평형 시세(%)
-function assume() { try { return { ...ADEF, ...JSON.parse(localStorage.getItem('assume') || '{}') }; } catch (e) { return { ...ADEF }; } }
+// 권리가액: 서울시 정비계획 고시문(data/notices.json)의 종전자산 추정 방식을 따름 — pipeline/invest.py appraise()와 같은 계산
+//   빌라 = 공동주택 공시가격 × 보정률(고시 1.65~2.5) · 공시가격을 모르면 대지지분 × 공시지가 × 보정률(2.0~2.4) + 건물 / 재건축 아파트 = 시세 (공시가격을 넣으면 × 1.46)
+const ADEF = { land: 2.1, kh: 2, kha: 1.46, bld: 220, ratio: 100, mem: 60, mema: 73 };
+function assume() { try { return { ...ADEF, ...JSON.parse(localStorage.getItem('assume2') || '{}') }; } catch (e) { return { ...ADEF }; } }
+const HP = (() => { try { return JSON.parse(localStorage.getItem('gongsi') || '{}'); } catch (e) { return {}; } })();  // 직접 넣은 공시가격 {거래: 만원}
+const hpKey = (i, t) => [Z[i].properties.gu, Z[i].properties.n, t[7], t[6], t[3]].join('|');
+function setHP(i, j, v) {
+  const k = hpKey(i, ZI.z[i].t[j]); +v > 0 ? HP[k] = +v : delete HP[k];
+  try { localStorage.setItem('gongsi', JSON.stringify(HP)); } catch (e) {}
+  zonePopup(Z[i]);
+}
 const PICK = {};  // 구역별로 고른 매수 거래 [거래 번호, 받을 평형]
 const PY = m2 => (m2 / 3.3058).toFixed(1);  // ㎡ → 평
-function rightOf(t, A) {  // [감정가, 권리가액] (만원): 토지(대지지분 × 공시지가 × 배수) + 건물(전용×1.25 × 재조달 단가 × 잔존율, 50년 정액)
-  if (!t[4] || !t[5]) return [null, null];
-  const age = t[11] ? new Date().getFullYear() - t[11] : 40;
-  const appr = t[4] * t[5] * A.land / 1e4 + t[3] * 1.25 * A.bld * Math.max(0.1, 1 - age / 50);
-  return [appr, appr * A.ratio / 100];
+function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how 계산 설명, ratio 비례율 } (만원)
+  const of = Z[i].properties.of || {}, apt = ZI.z[i].k === 'apt', my = HP[hpKey(i, t)], hp = my || t[12], ratio = of.r ?? A.ratio;
+  let a = null, how = '', cap = false;
+  if (hp) {
+    const k = apt ? of.kh ?? A.kha : of.kh ?? A.kh;
+    a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t[13] ? `(${t[13]}년)` : ''} × ${k}${of.kh ? '(이 구역 고시)' : ''}`;
+  } else if (apt) { a = t[2]; how = '재건축 아파트는 시세로 평가 → 이 집 실거래가'; }
+  else if (t[4] && t[5]) {
+    const age = t[11] ? new Date().getFullYear() - t[11] : 40, k = of.kl ?? A.land;
+    a = t[4] * t[5] * k / 1e4 + t[3] * 1.25 * A.bld * Math.max(0.1, 1 - age / 50);
+    how = `공시가격을 몰라 대지 ${PY(t[4])}평 × 공시지가 ${fmt(Math.round(t[5] * 3.3058 / 1e4))}만/평 × ${k}${of.kl ? '(이 구역 고시)' : ''} + 건물`;
+  }
+  if (a == null) return { appr: null, right: null, how: '대지지분·공시지가 정보 없음', ratio };
+  if (!apt && !my && a > t[2]) { a = t[2]; cap = true; how += ' → 실거래가를 넘어 실거래가로 제한'; }
+  return { appr: a, right: a * ratio / 100, how, ratio, cap };
 }
 function irr(cf) {  // [[연, 금액]] → 연 수익률 (pipeline/invest.py irr()와 같은 계산)
   if (!cf.some(x => x[1] < 0) || !cf.some(x => x[1] > 0)) return null;
@@ -438,13 +457,13 @@ function invest(i, j, u) {
   const t = T[j];
   if (!t || !t[2]) return null;
   const b = { k: Bz.k, n: Bz.n, yr: Bz.yr, ym: t[0], d: t[1], pr: t[2], ex: t[3], la: t[4], gj: t[5], fl: t[6], nm: t[7], js: t[8], jym: t[9], jsame: t[10], by: t[11] };
-  const [appr, right] = rightOf(t, A);
-  const rs = T.map(x => rightOf(x, A)[1]).filter(x => x != null).sort((a, b) => a - b), h = rs.length >> 1;
+  const of = Z[i].properties.of || {}, RO = rightOf(i, t, A), { appr, right } = RO;
+  const rs = T.map(x => rightOf(i, x, A).right).filter(x => x != null).sort((a, b) => a - b), h = rs.length >> 1;
   const rmed = rs.length ? (rs.length % 2 ? rs[h] : (rs[h - 1] + rs[h]) / 2) : null;  // 구역 안 최근 매물 권리가액 중위
   const auto = right == null ? (b.ex >= 50 ? 84 : 59) : rs.length >= 2 ? (right > rmed ? 84 : 59) : (b.ex >= 50 ? 84 : 59);
   u = u ?? PICK[i]?.[1] ?? auto;
   const val = newVal(i, u);                              // 주변 신축 같은 평형 시세
-  const sale = val * A.mem / 100;                                  // 조합원 분양가
+  const mem = b.k === 'apt' ? A.mema : A.mem, sale = of['s' + u] || val * mem / 100;  // 조합원 분양가 (고시된 추정액 우선)
   const prem = right != null ? b.pr - right : null;                // 프리미엄
   const share = right != null ? sale - right : null;               // 추가분담금 (−면 환급)
   const tax = b.pr * (b.pr <= 6e4 ? 0.011 : b.pr <= 9e4 ? 0.022 : 0.033);  // 취득세 (1주택 기준, 별도)
@@ -453,7 +472,25 @@ function invest(i, j, u) {
   const total = prem != null ? prem + sale : null;                 // 총 투자금 = 프리미엄 + 조합원분양가
   const gain = total != null ? val - total : null;                 // 안전마진
   const yr = Math.max(b.yr || 5, 1), ann = share != null ? irr(flows(b.pr, pm || !b.js ? 0 : b.js, share, val, yr)) : null;  // 납부 시점을 반영한 연 수익률(IRR)
-  return { pm, nw: isNew(i, t), b, v, val, u, auto, j, A, appr, right, prem, sale, share, tax, init, total, gain, yr, ann, ppl: b.la ? b.pr / (b.la / 3.3058) : null };
+  // 보수적 가정: 감정가 −20%(아파트 −5%), 비례율 −10%p(재건축은 고시된 최저 70% 수준), 조합원 분양가 +15%, 3년 지연
+  let low = null;
+  if (right != null) {
+    const ra = b.k === 'apt', rr = of.r ? of.r - 10 : ra ? 70 : A.ratio - 10, r2 = appr * (ra ? .95 : .8) * rr / 100, s2 = sale * 1.15, y2 = yr + 3;
+    low = { right: r2, sale: s2, share: s2 - r2, total: b.pr - r2 + s2, yr: y2, rr, ann: irr(flows(b.pr, pm || !b.js ? 0 : b.js, s2 - r2, val, y2)) };
+    low.gain = val - low.total;
+  }
+  return { low, of, RO, mem, pm, nw: isNew(i, t), b, v, val, u, auto, j, A, appr, right, prem, sale, share, tax, init, total, gain, yr, ann, ppl: b.la ? b.pr / (b.la / 3.3058) : null };
+}
+function judgeHtml(i, r) {  // 기본·보수 가정을 나란히 + 어디까지 버티는지
+  const e = x => (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x))), c = x => x >= 0 ? 'var(--ok)' : 'var(--bad)', L = r.low, td = 'style="text-align:right"', pc = x => x == null ? '–' : (x * 100).toFixed(1) + '%';
+  const v = L.gain > 0 && (L.ann ?? 0) >= .04 ? ['보수적으로 봐도 남음', '#16a34a'] : L.gain > 0 ? ['보수적으로 보면 거의 본전', '#ca8a04'] : r.gain > 0 ? ['가정이 맞아야 남음', '#ea580c'] : ['기본 가정에서도 안 남음', '#dc2626'];
+  return `<div style="margin-top:6px;padding:6px;background:#fff;border:1px solid #e5e7eb;border-radius:6px;font-size:12px"><b style="color:${v[1]}">${v[0]}</b>
+    <table style="width:100%;font-size:11px"><tr style="color:#6b7280"><td></td><td ${td}>기본</td><td ${td}>보수적</td></tr>
+      <tr><td>권리가액</td><td ${td}>${e(r.right)}</td><td ${td}>${e(L.right)}</td></tr><tr><td>추가분담금</td><td ${td}>${e(r.share)}</td><td ${td}>${e(L.share)}</td></tr>
+      <tr><td>안전마진</td><td ${td}><b style="color:${c(r.gain)}">${e(r.gain)}</b></td><td ${td}><b style="color:${c(L.gain)}">${e(L.gain)}</b></td></tr>
+      <tr><td>연 수익률</td><td ${td}>${pc(r.ann)} (${r.yr}년)</td><td ${td}>${pc(L.ann)} (${L.yr}년)</td></tr></table>
+    ${r.gain > 0 ? `<div style="font-size:11px">신축 시세가 지금보다 <b>${Math.round(r.gain / r.val * 100)}%</b> 내리거나 분담금이 <b>${e(r.gain)}</b> 늘면 이익이 0</div>` : ''}
+    <div style="font-size:10px;color:#9ca3af">보수적 = 감정가 −${r.b.k === 'apt' ? 5 : 20}%, 비례율 ${Math.round(L.rr)}%, 조합원 분양가 +15%, 3년 지연. 신축 시세는 둘 다 지금 값</div></div>`;
 }
 function investHtml(i) {
   const r = invest(i);
@@ -467,54 +504,57 @@ function investHtml(i) {
     투자 계산 <span style="font-size:11px;color:#6b7280">(${b.k === 'apt' ? '아파트' : '빌라'} 1채 매수 → ${r.u}㎡ 입주, 지금 시세 기준)</span>
     ${pick}${ZI.z[i].ap ? '<div style="color:#92400e;font-size:11px">구역 경계가 확실하지 않아 구역 밖 거래가 섞였을 수 있음 — 지번을 확인하세요</div>' : ''}${r.nw ? `<div style="color:var(--bad);font-size:11px">⚠ ${b.by}년 준공 신축 — 권리산정기준일 이후 지은 빌라면 새 아파트를 못 받고 현금청산. 구역 고시의 기준일을 확인하세요</div>` : ''}<table style="width:100%;font-size:12px;margin-top:2px">
       ${row('매수가', e(b.pr), `${ymS(b.ym)} 실거래 · 전용 ${b.ex}㎡${b.la ? ` · 대지 ${PY(b.la)}평` : ''}${b.by ? ` · ${b.by}년 준공` : ''}`)}
-      ${row('권리가액 추정', e(r.right), b.la ? `토지 ${PY(b.la)}평 × 공시지가 ${fmt(Math.round(b.gj * 3.3058 / 1e4))}만/평 × ${r.A.land} + 건물 · 비례율 ${r.A.ratio}%` : '대지지분 정보 없음')}
-      ${row('프리미엄', e(r.prem), r.prem != null && r.prem < 0 ? '⚠ 권리가액이 매수가보다 높게 추정됨 — 반지하·지분 거래 같은 특이 거래이거나 감정가 배수가 높음. 다른 거래로 바꿔 보세요' : '매수가 − 권리가액')}
-      ${row(`조합원 분양가 (${r.u}㎡ · ${r.u === 84 ? 34 : 25}평)`, e(r.sale), `주변 신축 같은 평형 ${eok(r.val)} × ${r.A.mem}%${r.u === r.auto ? ' · 권리가액 순 예상 배정' : ''}`)}
+${row('권리가액 추정', e(r.right), `${r.RO.how} · 비례율 ${r.RO.ratio}%${r.of.r ? '(고시)' : ''}`)}
+      ${row('프리미엄', e(r.prem), r.prem != null && r.prem < 0 ? '권리가액이 매수가보다 높게 추정됨 (비례율이 100%를 넘거나 공시가격이 높은 경우)' : r.RO.cap ? '계산한 감정가가 실거래가보다 높아 0에 가깝게 나옴 — 실제 감정가는 더 낮을 수 있음' : '매수가 − 권리가액')}
+      ${row(`조합원 분양가 (${r.u}㎡ · ${r.u === 84 ? 34 : 25}평)`, e(r.sale), `${r.of['s' + r.u] ? `${r.of.no}의 추정액${r.of.d ? ' (' + r.of.d.slice(0, 7) + ')' : ''}` : `주변 신축 같은 평형 ${eok(r.val)} × ${r.mem}%`}${r.u === r.auto ? ' · 권리가액 순 예상 배정' : ''}`)}
       ${row('추가분담금', e(r.share), r.share < 0 ? '권리가액이 분양가보다 커서 환급' : '조합원 분양가 − 권리가액')}
       ${row('초기 투자금', e(r.init), r.pm ? `매수가 전액 — ${r.pm}, 실거주 의무로 전세 끼고 매수 어려움` : b.js ? `매수가 − 전세 ${eok(b.js)} (${b.jsame ? '같은 건물' : '구역 안'} 전용 ±3㎡, ${ymS(b.jym)})` : '매수가 전액 — 같은 전용 전세 거래를 못 찾음')}
       ${row('총 투자금', e(r.total), `프리미엄 + 조합원 분양가 (취득세 ${eok(Math.round(r.tax))} 별도)`)}
       ${row(`주변 신축 ${r.u}㎡ 시세`, e(r.val))}
       ${row('안전마진', `<span style="color:${r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.gain)}</span>`, `신축 시세 − 총 투자금 · 남은 기간 약 ${r.yr}년${r.ann != null ? ` · 연 ${(r.ann * 100).toFixed(1)}% (분담금·전세금 내는 시점 반영)` : ''}`)}
     </table>
+    ${r.low ? judgeHtml(i, r) : ''}
+    <div style="font-size:11px;margin-top:4px">이 집 공시가격 <input type="number" inputmode="numeric" value="${HP[hpKey(i, T[r.j])] || ''}" placeholder="${T[r.j][12] || '예: 79100'}" style="width:84px;padding:3px" onchange="setHP(${i},${r.j},this.value)">만원 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">찾아보기</a><div style="color:#9ca3af">${HP[hpKey(i, T[r.j])] ? '넣은 공시가격으로 계산 중 (지우면 원래대로)' : b.k === 'apt' ? `넣으면 공시가격 × ${r.of.kh ?? r.A.kha}로 계산 (공시가격은 시세의 69% 수준)` : T[r.j][12] ? '건축물대장의 공시가격으로 계산 중' : '넣으면 고시 방식(공시가격 × 보정률)으로 다시 계산'}</div></div>
 ${r.ppl ? `<div style="font-size:11px;margin-top:3px">이 거래의 대지 평당 <b>${fmt(Math.round(r.ppl))}만원</b>${pplOf(i) && ZR.z[i].k === 'villa' ? ` (구역 중간값 ${fmt(pplOf(i)[0])}만)` : ''}</div>` : ''}
     <div style="font-size:10px;color:#9ca3af">추정치. 이주비 이자·보유세·양도세·다주택 취득세 중과 미반영, 실제 감정가·비례율·분담금은 관리처분 때 확정 · <a href="#" onclick="assumePanel();return false">가정 바꾸기</a></div></div>`;
 }
 function assumePanel() {
   const A = assume(), inp = (k, l, st) => `<label style="display:block;margin:6px 0">${l}<br><input id="a_${k}" type="number" step="${st}" value="${A[k]}" style="width:100%;padding:6px"></label>`;
   $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>투자 가정</h3>
-    ${inp('land', '토지 감정가 ÷ 공시지가 (배)', 0.05)}${inp('bld', '건물 재조달 단가 (만원/㎡, 50년에 걸쳐 감가)', 10)}${inp('ratio', '비례율 (%)', 1)}${inp('mem', '조합원 분양가 ÷ 주변 신축 같은 평형 시세 (%)', 1)}
+    ${inp('kh', '빌라 감정가 ÷ 공동주택 공시가격 (배)', 0.05)}${inp('land', '토지 감정가 ÷ 공시지가 (배, 공시가격을 모를 때)', 0.05)}${inp('kha', '재건축 아파트 감정가 ÷ 공시가격 (배, 공시가격을 넣었을 때)', 0.02)}${inp('bld', '건물 재조달 단가 (만원/㎡, 50년에 걸쳐 감가)', 10)}${inp('ratio', '비례율 (%)', 1)}${inp('mem', '재개발 조합원 분양가 ÷ 주변 신축 시세 (%)', 1)}${inp('mema', '재건축 조합원 분양가 ÷ 주변 신축 시세 (%)', 1)}
     <button id="a_save" style="width:100%;padding:8px;margin-top:6px">저장</button> <button id="a_reset" style="width:100%;padding:6px;margin-top:4px">기본값으로</button>
-    <div class="note">감정평가는 보통 공시지가의 1.2~1.5배, 비례율은 사업성에 따라 80~120%, 조합원 분양가는 정비계획의 추정치를 보면 주변 신축 시세의 50~65% 수준이 많습니다(예: 자양3동A 25평 12.8억·34평 15.9억 vs 인근 신축 24억·28.5억 → 53~56%). 이 브라우저에만 저장됩니다.</div>`;
+    <div class="note">기본값은 서울시 정비계획 고시문의 추정 방식입니다. 빌라는 공동주택 공시가격 × 1.65~2.5(장안1 2.0, 자양4동 A 2.5), 토지는 공시지가 × 2.0~2.4, 재건축 아파트는 KB·부동산원 시세(성산시영은 공시가격 × 1.46). 비례율은 재개발 97~114%, 재건축 70~101%. 조합원 분양가는 지금 주변 신축 시세의 재개발 44~82%(중간 55%), 재건축 70~78%. 고시된 구역은 그 값을 먼저 씁니다. 정비계획 단계 추정이라 실제 감정가는 낮아질 수 있습니다. 이 브라우저에만 저장됩니다.</div>`;
   $('panel').style.display = 'block';
-  $('a_save').onclick = () => { try { localStorage.setItem('assume', JSON.stringify(Object.fromEntries(Object.keys(ADEF).map(k => [k, +$('a_' + k).value])))); } catch (e) {} ; recoPanel(); };
-  $('a_reset').onclick = () => { try { localStorage.removeItem('assume'); } catch (e) {} ; assumePanel(); };
+  $('a_save').onclick = () => { try { localStorage.setItem('assume2', JSON.stringify(Object.fromEntries(Object.keys(ADEF).map(k => [k, +$('a_' + k).value])))); } catch (e) {} ; recoPanel(); };
+  $('a_reset').onclick = () => { try { localStorage.removeItem('assume2'); } catch (e) {} ; assumePanel(); };
 }
-const bxTag = p => p.bx ? ' <span style="color:var(--bad);font-size:11px;font-weight:600">매수 제한</span>' : '';
+const bxTag = p => p.bx ? ' <span style="color:var(--bad);font-size:11px;font-weight:600">매수 제한</span>' : p.c === '도심복합' ? ' <span style="color:#b45309;font-size:11px;font-weight:600">무주택자 조건부</span>' : '';
 function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투자금 한도 + 연 수익률
-  const cap = +($('r_cap')?.value ?? 5), mg = $('r_g')?.value ?? 'C', ty = $('r_t')?.value ?? '', so = $('r_s')?.value ?? 'ann';
-  const neg = $('r_neg')?.checked ?? false, bxOn = $('r_bx')?.checked ?? false;
+  const cap = +($('r_cap')?.value ?? 5), mg = $('r_g')?.value ?? 'C', ty = $('r_t')?.value ?? '', so = $('r_s')?.value ?? 'low';
+  const neg = $('r_neg')?.checked ?? false, lowOn = $('r_low')?.checked ?? true, bxOn = $('r_bx')?.checked ?? false;
   let nbx = 0;  // 매수 제한이라 뺀 곳 수
-  const L = Z.map((f, i) => ({ f, i, r: invest(i), s: ZS?.z?.[i] })).filter(x => x.r && x.r.total != null && +x.f.properties.si <= 4 && (neg || (x.r.prem >= 0 && !x.r.nw))
+  const L = Z.map((f, i) => ({ f, i, r: invest(i), s: ZS?.z?.[i] })).filter(x => x.r && x.r.total != null && +x.f.properties.si <= 4 && (neg || !x.r.nw) && (!lowOn || x.r.low?.gain > 0)
     && (x.s ? GL.indexOf(GL[x.s.g - 1]) <= GL.indexOf(mg) : mg === 'E' || ['small', 'shift', 'dosim'].includes(ty))  // 등급이 없는 유형(소규모·도시정비형)은 전체를 보거나 소규모만 볼 때
     && x.r.init <= cap * 1e4 && (!ty || (ty === 'shift' ? ZX?.[x.i]?.k === '역세권장기전세' : ty === 'dosim' ? x.f.properties.c === '도심복합' : ty === 'redev' ? !/재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : ty === 'rebuild' ? /재건축/.test(x.f.properties.t || '') && !SMALLG.includes(x.f.properties.c) : SMALLG.includes(x.f.properties.c))))
-    .filter(x => !x.f.properties.bx || (nbx++, bxOn))
-    .sort((a, b) => so === 'gain' ? b.r.gain - a.r.gain : so === 'init' ? a.r.init - b.r.init : (b.r.ann ?? -9) - (a.r.ann ?? -9));
+    .filter(x => !(x.f.properties.bx || (x.f.properties.c === '도심복합' && ty !== 'dosim')) || (nbx++, bxOn))  // 도심복합은 기준일 뒤 매수라 무주택자 예외만 가능 → 유형을 고르거나 체크했을 때만
+    .sort((a, b) => so === 'gain' ? b.r.gain - a.r.gain : so === 'init' ? a.r.init - b.r.init : so === 'low' ? (b.r.low?.ann ?? -9) - (a.r.low?.ann ?? -9) : (b.r.ann ?? -9) - (a.r.ann ?? -9));
   const e = x => x == null ? '–' : (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
   const sel = (id, opts, v) => `<select id="${id}" style="width:100%;padding:6px;margin-bottom:6px">${opts.map(([k, l]) => `<option value="${k}" ${k == v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>투자 추천 ${L.length}곳</h3>
     <label style="font-size:12px">초기 투자금 한도 (억원, 전세 끼고 · 전세를 못 끼면 매수가 전액)<input id="r_cap" type="number" step="0.5" value="${cap}" style="width:100%;padding:6px;margin-bottom:6px"></label>
     ${sel('r_g', [['A', '진행 가능성 A만'], ['B', 'B 이상'], ['C', 'C 이상'], ['E', '전체 (등급 없는 구역 포함)']], mg)}
     ${sel('r_t', [['', '전체 유형'], ['redev', '재개발 (빌라)'], ['rebuild', '재건축 (아파트)'], ['small', '가로주택·소규모'], ['shift', '역세권 장기전세'], ['dosim', '공공 도심복합']], ty)}
-    ${sel('r_s', [['ann', '연 수익률 높은 순'], ['gain', '안전마진 큰 순'], ['init', '초기 투자금 적은 순']], so)}
-    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_neg" ${neg ? 'checked' : ''}> 특이 거래뿐인 곳도 포함 (프리미엄이 마이너스로 추정되거나, 최근 거래가 모두 신축 빌라라 분양권이 없을 수 있는 곳)</label>
-    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_bx" ${bxOn ? 'checked' : ''}> 매수 제한 구역도 포함 (지금 사면 원칙적으로 현금청산 · 이 조건에 ${nbx}곳${bxOn ? '' : ' 제외됨'})</label>
-    <div style="font-size:11px;margin-bottom:6px"><a href="#" onclick="assumePanel();return false">투자 가정 바꾸기</a> (감정가 배수 ${assume().land} · 비례율 ${assume().ratio}% · 조합원 분양가 ${assume().mem}%) · 매물은 각 구역 가장 최근 실거래, 평형은 권리가액 순 예상 배정</div>
+    ${sel('r_s', [['low', '보수적 연 수익률 높은 순'], ['ann', '연 수익률 높은 순'], ['gain', '안전마진 큰 순'], ['init', '초기 투자금 적은 순']], so)}
+    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_low" ${lowOn ? 'checked' : ''}> 보수적 가정(감정가·비례율 낮게, 분양가 높게, 3년 지연)에서도 남는 곳만</label>
+    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_neg" ${neg ? 'checked' : ''}> 특이 거래뿐인 곳도 포함 (최근 거래가 모두 신축 빌라라 분양권이 없을 수 있는 곳)</label>
+    <label style="font-size:11px;display:block;margin-bottom:4px"><input type="checkbox" id="r_bx" ${bxOn ? 'checked' : ''}> 매수 제한 구역·도심복합도 포함 (지금 사면 원칙적으로 현금청산, 도심복합은 무주택자 조건부 · 이 조건에 ${nbx}곳${bxOn ? '' : ' 제외됨'})</label>
+    <div style="font-size:11px;margin-bottom:6px"><a href="#" onclick="assumePanel();return false">투자 가정 바꾸기</a> (빌라 공시가격 × ${assume().kh} · 비례율 ${assume().ratio}% · 조합원 분양가 재개발 ${assume().mem}%·재건축 ${assume().mema}%, 고시된 구역은 고시값) · 매물은 각 구역 가장 최근 실거래, 평형은 권리가액 순 예상 배정</div>
     ${L.slice(0, 80).map(x => `<div class="zi" data-i="${x.i}">${x.s ? `<b style="color:${GCOL[x.s.g - 1]}">${GL[x.s.g - 1]}</b> ` : ''}<b>${x.f.properties.n}</b> <span style="color:#6b7280">${x.f.properties.s || ''}</span>${bxTag(x.f.properties)}<br>
-      <span style="font-size:12px">초기 ${e(x.r.init)}${x.r.pm ? '(전세 불가)' : ''} · 총 ${e(x.r.total)} → ${x.r.u}㎡ 신축 ${e(x.r.val)} · 안전마진 <b style="color:${x.r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(x.r.gain)}</b> · 연 ${x.r.ann == null ? '–' : (x.r.ann * 100).toFixed(1) + '%'} (${x.r.yr}년)</span><br>
+      <span style="font-size:12px">초기 ${e(x.r.init)}${x.r.pm ? '(전세 불가)' : ''} · 총 ${e(x.r.total)} → ${x.r.u}㎡ 신축 ${e(x.r.val)} · 안전마진 <b style="color:${x.r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(x.r.gain)}</b> · 연 ${x.r.ann == null ? '–' : (x.r.ann * 100).toFixed(1) + '%'} (${x.r.yr}년) · 보수적 연 ${x.r.low?.ann == null ? '–' : (x.r.low.ann * 100).toFixed(1) + '%'}</span><br>
       <span style="color:#6b7280;font-size:11px">${x.f.properties.gu || ''} · 매수 ${e(x.r.b.pr)} · 프리미엄 ${e(x.r.prem)} · 분담금 ${e(x.r.share)}</span></div>`).join('')}
     <div class="note">진행 가능성은 모델의 상대 등급, 금액은 지금 시세 기준 추정입니다(이주비 이자·보유세·양도세·다주택 중과 미반영). 투자 판단의 참고 자료이며 실제 감정가·비례율·분담금은 관리처분 때 확정됩니다.</div>`;
   closePop(); $('panel').style.display = 'block';
-  ['r_cap', 'r_g', 'r_t', 'r_s', 'r_neg', 'r_bx'].forEach(id => $(id).onchange = recoPanel);
+  ['r_cap', 'r_g', 'r_t', 'r_s', 'r_neg', 'r_low', 'r_bx'].forEach(id => $(id).onchange = recoPanel);
   $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 function riskHtml(i) {  // 진행 가능성 등급 + 사유 (구역지정~조합설립 단계, 신통기획 등 지정 전 후보)
