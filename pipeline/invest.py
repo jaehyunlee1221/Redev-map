@@ -75,6 +75,14 @@ def trades(kind, months=24):
             if not r.get('cdealType'): r['_ym'] = int(p.stem); yield p.parent.name, r
 
 
+def odd(T, apt, every):
+    """거래 목록 T에서 평당가가 구역 중간값의 절반 미만·2.5배 초과인 거래 번호 (지분·특수관계 거래, 반지하 등으로 짐작) → 기본 선택에서 뺌. every=구역 전체 거래의 평당가"""
+    if len(every) < 5: return []
+    m = statistics.median(every)
+    unit = lambda t: t[2] / t[3] if apt else t[2] / t[4] if t[4] else None
+    return [j for j, t in enumerate(T) if unit(t) and not .5 <= unit(t) / m <= 2.5]
+
+
 def main():
     loc = Locator()
     gu = {p10[:5]: g for (g, _), p10 in loc.dong.items()}
@@ -140,9 +148,11 @@ def main():
             T.append([r['_ym'], int(r.get('dealDay') or 0), num(r['dealAmount']), e, round(la, 1) if la else None, q.get('gj'), r.get('floor') or '',
                       (r.get('aptNm') or r.get('mhouseNm') or '').strip(), num(js[0]['deposit']) if js else None, js[0]['_ym'] if js else None, js[1] if js else None,
                       int(num(r.get('buildYear'))) or None])
-        t0 = T[0]
+        every = [num(r['dealAmount']) / d for r, _ in buy if (d := num(r['excluUseAr']) if apt else num(r.get('landAr'))) and (apt or 5 <= d <= 200)]
+        x = odd(T, apt, every)
+        t0 = T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=len(buy), nj=len(rent), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
-                           pr=t0[2], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], t=T)
+                           pr=t0[2], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], t=T, **(dict(x=x) if x else {}))
     cf = OUT / 'cands.geojson'
     if cf.exists() and src['rh']:  # 구역 밖 후보 블록: 최근 24개월 빌라 대지 평당 매매가 중위 (신축 제외: 준공 10년 이내)
         cs, tree = json.loads(cf.read_text(encoding='utf-8')), STRtree([pt for pt, _, _ in src['rh']])

@@ -83,21 +83,26 @@ def size_adj(zh, hh, beta):
     return min(max(zh / hh, 1 / 3), 3) ** beta if zh and hh and beta else 1.0
 
 
-TIERS = ((500, 3000), (300, 3000), (300, 4000), (150, 3000))  # (최소 세대수, 반경 m): 위에서부터 3곳 이상 되는 조건을 씀
+TIERS = ((300, 3000), (300, 4000), (150, 3000))  # (최소 세대수, 반경 m): 위에서부터 3곳 이상 되는 조건을 씀
 TOP = 6
 
 
-def pick(x, y, zh, cs, band=None, skip=None):
+def wgeo(vw):
+    """가중 기하평균: 한 곳만 유난히 비싼 단지(여의도·반포 등)에 덜 끌려감"""
+    return math.exp(sum(w * math.log(v) for v, w in vw) / sum(w for _, w in vw))
+
+
+def pick(x, y, zh, cs, band=None, skip=None, sgg=None):
     """비교 단지 고르기 → ([(거리, 단지, 가중치)], 조건 번호). 가깝다는 이유로 소단지를 쓰지 않음
       - 강 건너는 제외. 최소 세대수를 먼저 맞추고, 구역 계획이 300세대 미만이면 작은 단지(100세대~)부터
-      - 가중치 = 거리(1km까지는 같음) × 규모 유사도(로그 세대수 차이)
+      - 가중치 = 거리 제곱 반비례(500m까지는 같음) × 규모 유사도(로그 세대수 차이) × 같은 구면 2배
     조건을 못 채우면 2km 안 아무 신축으로 하고 조건 번호 9 (화면에 '비교 단지 부족')"""
     kx, ky = M2(y)
     side = north(x, y)
     L = [(math.hypot((c['x'] - x) * kx, (c['y'] - y) * ky), c) for c in cs if c is not skip and (band is None or band in c['last']) and north(c['x'], c['y']) == side]
     ref = min(max(zh or 1000, 100), 3000)
-    w = lambda d, c: 1 / max(d, 1000) * math.exp(-(math.log(ref / max(c['hh'] or 50, 20)) ** 2) / 2)
-    tiers = ((100, 2000),) + TIERS if zh and zh < 300 else TIERS if (zh or 1000) >= 500 else TIERS[1:]
+    w = lambda d, c: (2 if sgg and c['sgg'] == sgg else 1) * (500 / max(d, 500)) ** 2 * math.exp(-(math.log(ref / max(c['hh'] or 50, 20)) ** 2) / 2)
+    tiers = ((100, 2000),) + TIERS if zh and zh < 300 else TIERS
     for t, (hmin, dmax) in enumerate(tiers):
         S = [(d, c, w(d, c)) for d, c in L if (c['hh'] or 0) >= hmin and d <= dmax]
         if len(S) >= 3: return sorted(S, key=lambda s: -s[2])[:TOP], t
@@ -115,11 +120,12 @@ def backtest(cs, beta, b=84):
     """300세대 이상 신축 단지를 하나씩 숨기고 나머지로 84㎡ 가격을 맞혀 봄 → 오차 (예전 방식 vs 지금 방식)"""
     T = [c for c in cs if (c['hh'] or 0) >= 300 and b in c['last']]
     e = {'예전': [], '지금': []}
-    est = lambda S, zh: sum(w * c['last'][b][2] * size_adj(zh, c['hh'], beta) for _, c, w in S) / sum(w for *_, w in S)
+    adj = lambda S, zh: [(c['last'][b][2] * size_adj(zh, c['hh'], beta), w) for _, c, w in S]
+    mean = lambda vw: sum(v * w for v, w in vw) / sum(w for _, w in vw)
     for c in T:
-        o, n = pick_old(c['x'], c['y'], cs, b, c), pick(c['x'], c['y'], c['hh'], cs, b, c)[0]
+        o, n = pick_old(c['x'], c['y'], cs, b, c), pick(c['x'], c['y'], c['hh'], cs, b, c, c['sgg'])[0]
         if not o or not n: continue
-        for k, S in (('예전', o), ('지금', n)): e[k].append(est(S, c['hh']) / c['last'][b][2] - 1)
+        for k, S, f in (('예전', o, mean), ('지금', n, wgeo)): e[k].append(f(adj(S, c['hh'])) / c['last'][b][2] - 1)
     q = lambda v: dict(n=len(v), mape=round(statistics.median(abs(x) for x in v), 3), bias=round(statistics.median(v), 3), over20=round(sum(abs(x) > .2 for x in v) / len(v), 3))
     return {k: q(v) for k, v in e.items() if v}
 
@@ -131,21 +137,22 @@ def main():
     bt = backtest(cs, beta)
     print('검증(300세대+ 단지를 숨기고 84㎡ 맞히기):', bt, flush=True)
     zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']
-    out, tc = {}, defaultdict(int)
+    out, tc, code = {}, defaultdict(int), {g: p10[:5] for (g, _), p10 in loc.dong.items()}
     for i, f in enumerate(zs):
         x, y = f['geometry']['coordinates']
         pr = f['properties']
         zh = pr.get('bh') or pr.get('pu') or (round(pr['ba'] * 2.5 * 0.8 / 95) if pr.get('ba') else None)  # 계획 세대 (없으면 면적×용적률 250%로 추정)
-        S, tier = pick(x, y, zh, cs)
+        sgg = code.get(pr.get('gu'))
+        S, tier = pick(x, y, zh, cs, sgg=sgg)
         if not S: continue
         tc[tier] += 1
         adj = lambda c: size_adj(zh, c['hh'], beta)
-        ppm0, ppm = (sum(w * c['ppm'] * (adj(c) if a else 1) for _, c, w in S) / sum(w for *_, w in S) for a in (0, 1))
+        ppm0, ppm = (wgeo([(c['ppm'] * (adj(c) if a else 1), w) for _, c, w in S]) for a in (0, 1))
         o = dict(ppm=round(ppm), n=len(S), hh=zh, hest=0 if (pr.get('bh') or pr.get('pu')) else 1, adj=round(ppm / ppm0 - 1, 3), q=tier)
         for b in BANDS:
-            L, _ = pick(x, y, zh, cs, b)
+            L, _ = pick(x, y, zh, cs, b, sgg=sgg)
             if L:
-                o[f'v{b}'] = round(sum(w * c['last'][b][2] * adj(c) for _, c, w in L) / sum(w for *_, w in L) / 100) * 100
+                o[f'v{b}'] = round(wgeo([(c['last'][b][2] * adj(c), w) for _, c, w in L]) / 100) * 100
                 o[f'n{b}'] = len(L)
                 S += [t for t in L if not any(t[1] is u[1] for u in S)]
             else:
@@ -154,7 +161,7 @@ def main():
         # [단지, 거리, 준공, 84 최근가, 84 월, 세대, 59 최근가, 59 월, 가중치, 규모 보정] — 지도에서 단지를 빼고 다시 계산할 수 있게
         o['comps'] = [[c['n'], round(d), c['by'], lp(c, 84)[1], lp(c, 84)[0], c['hh'], lp(c, 59)[1], lp(c, 59)[0], round(w * 1e6), round(adj(c), 3)] for d, c, w in sorted(S, key=lambda t: -t[2])]
         out[str(i)] = o
-    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300~500세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 가장 최근 매매가(24개월 안). 거리와 규모 유사도로 가중',
+    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 가장 최근 매매가(24개월 안). 거리(가까울수록 크게)와 규모 유사도로 가중한 기하평균',
                 n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()), bt=bt.get('지금'))
     (OUT / 'zvalue.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f'신축 비교 단지 {len(cs)}곳 (세대수 확인 {sum(1 for c in cs if c["hh"])}, 300세대+ {sum(1 for c in cs if (c["hh"] or 0) >= 300)}) · β={beta:.3f} (단지 {nb}곳) → 구역 {len(out)}/{len(zs)}곳 · 조건별 {dict(tc)} (9=비교 단지 부족)', flush=True)

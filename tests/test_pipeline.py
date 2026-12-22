@@ -563,3 +563,27 @@ def test_price():
     assert price.summarize(ts, [], True, False)['q'] == 1 and price.summarize(ts[:2], [], False, False)['q'] == 0 and 'l' not in price.summarize(ts[:2], [], False, False)
     h = price.summarize([mk(4000, 1990, 202601)] * 3 + [mk(5000, 1990, 202611)] * 4, [], False, False, '2026-10-01')['h']
     assert h == [4000, 3, 5000, 4]
+
+
+def test_around():
+    from pipeline.redev import around
+    from pipeline.features import m_per_deg
+    from shapely.geometry import box
+    xy = [127.0, 37.55]; kx, ky = m_per_deg(37.55); known = box(126.98, 37.54, 127.02, 37.5498)
+    g = around(xy, 90000, [known])
+    assert g.intersection(known).area < 1e-12 and .95 < g.area * kx * ky / 90000 < 1.35 and abs(around(xy, 90000, []).area * kx * ky / 90000 - 1) < .05
+
+
+def test_dosim_places():
+    """대표 지번 좌표가 그 구 안의 맞는 동네인지 (효창동을 문배동으로 잘못 짝지은 적이 있음)"""
+    import json
+    S = {s['n']: s for s in json.loads((common.ROOT / 'data' / 'dosim.json').read_text(encoding='utf-8'))['sites']}
+    a, b = S['효창공원앞역 북측'], S['효창공원앞역 인근']
+    assert 0 < (a['y'] - b['y']) * 111000 < 500 and abs(a['x'] - b['x']) * 88000 < 300  # 북측은 인근 지구 바로 북쪽
+
+
+def test_odd_trade():
+    """시세의 절반도 안 되는 거래(지분·특수관계 등)는 투자 계산의 기본 매물에서 빠짐"""
+    from pipeline.invest import odd
+    T = [[202611, 1, 22600, 40, 42], [202610, 1, 85000, 52, 25], [202609, 1, 70000, 50, 26]]
+    assert odd(T, False, [t[2] / t[4] for t in T] + [3000, 2900]) == [0] and odd(T, False, [500, 3000]) == [] and odd([[202611, 1, 9000, 50, None]], False, [3000] * 6) == []

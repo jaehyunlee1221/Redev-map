@@ -327,13 +327,13 @@ function xcomp(i, k) {  // 비교 단지 빼기·넣기 → 다시 계산
   try { localStorage.setItem('xcomp', JSON.stringify(XC)); } catch (e) {}
   zonePopup(Z[i]);
 }
-function newVal(i, u) {  // 주변 신축 u㎡ 시세 (만원). 뺀 단지가 있으면 남은 단지로 다시 가중 평균
+function newVal(i, u) {  // 주변 신축 u㎡ 시세 (만원). 뺀 단지가 있으면 남은 단지로 다시 가중 기하평균
   const v = ZV?.z?.[i], ex = Z[i] && XC[xkey(i)];
   if (!v) return null;
   const base = v['v' + u] ?? v.ppm * u;
   if (!ex) return base;
   const L = v.comps.filter(c => !ex.includes(c[0]) && c[u === 84 ? 3 : 6]);
-  return L.length ? L.reduce((s, c) => s + c[8] * c[9] * c[u === 84 ? 3 : 6], 0) / L.reduce((s, c) => s + c[8], 0) : base;
+  return L.length ? Math.exp(L.reduce((s, c) => s + c[8] * Math.log(c[9] * c[u === 84 ? 3 : 6]), 0) / L.reduce((s, c) => s + c[8], 0)) : base;
 }
 function valueHtml(i) {  // 사업이 끝났을 때 새 아파트 가치 (지금 주변 신축 같은 평형 최근 거래가 기준)
   const v = ZV?.z?.[i];
@@ -371,7 +371,7 @@ function priceHtml(i) {
   const near = nearPrice(i), q = QN[r.q];
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#f0fdf4;border-left:4px solid #16a34a">
     ${nm} <span style="font-size:11px;color:${q[1]};float:right">신뢰도 ${q[0]}</span><br>
-    ${m ? `<b style="font-size:15px">평당 ${fmt(m[0])}만원</b> <span style="font-size:11px;color:#6b7280">${m[3]}건의 중간값 · 절반은 ${fmt(m[1])}~${fmt(m[2])}만</span>` : `<b>거래 ${r.n}건</b> <span style="font-size:11px;color:#6b7280">너무 적어 대표값을 내지 않음</span>`}
+    ${m ? `<b style="font-size:15px">평당 ${fmt(m[0])}만원</b> <span style="font-size:11px;color:#6b7280">${m[3]}건의 중간값 · 절반은 ${fmt(m[1])}~${fmt(m[2])}만</span>` : `<b>${apt ? '' : `준공 ${M.old}년 이상 `}거래 ${r.n}건</b> <span style="font-size:11px;color:#6b7280">너무 적어 대표값을 내지 않음${!apt && r.g[0][2] >= 3 ? `. 신축 빌라는 평당 ${fmt(r.g[0][1])}만(${r.g[0][2]}건)인데 새집 값이 섞여 있음` : ''}</span>`}
     ${!apt && r.x ? `<div style="font-size:11px;color:#374151">전용면적으로는 평당 ${fmt(r.x[0])}만원</div>` : ''}
     ${r.r && m ? `<div style="font-size:12px;margin-top:2px">구역 바로 밖(${M.ring}m, 다른 구역 제외) ${fmt(r.r[0])}만 <span style="color:#9ca3af">${r.r[1]}건</span> → 구역 안이 <b>${m[0] >= r.r[0] ? '+' : ''}${Math.round((m[0] / r.r[0] - 1) * 100)}%</b></div>` : ''}
     ${r.h ? `<div style="font-size:12px;margin-top:2px">우선공급 기준일(${Z[i].properties.hd}) 전 ${won(r.h[0])} <span style="color:#9ca3af">${r.h[1]}건</span> · 뒤 ${won(r.h[2])} <span style="color:#9ca3af">${r.h[3]}건</span></div>` : ''}
@@ -380,7 +380,7 @@ function priceHtml(i) {
       <table style="width:100%;font-size:11px;border-collapse:collapse"><tr style="color:#6b7280"><td>계약</td><td>지번 · 준공</td><td ${td}>금액</td><td ${td}>${apt ? '전용평당' : '대지평당'}</td></tr>
       ${r.t.map(t => `<tr style="border-top:1px solid #e5e7eb"><td>${ymS(t[0])}.${String(t[1]).padStart(2, '0')}</td><td>${t[8]}${t[6] ? ' ' + t[6] + '층' : ''}<div style="color:#9ca3af">전용 ${t[3]}㎡${t[4] ? ` · 대지 ${t[4]}㎡` : ''}${t[5] ? ` · ${t[5]}년` : ''}</div></td><td ${td}>${eok(t[2])}</td><td ${td}>${t[apt ? 10 : 9] ? fmt(t[apt ? 10 : 9]) + '만' : '–'}</td></tr>`).join('')}</table></details>
     ${near.length ? `<details style="font-size:12px;margin-top:3px"><summary style="cursor:pointer">가까운 구역과 비교</summary><table style="width:100%;font-size:11px">${near.map(([j, d, n]) => `<tr><td><a href="#" onclick="zonePopup(Z[${j}]);return false">${Z[j].properties.n.slice(0, 16)}</a><div style="color:#9ca3af">${Z[j].properties.s || ''} · ${d < 1000 ? Math.round(d) + 'm' : (d / 1000).toFixed(1) + 'km'}</div></td><td ${td}>${fmt(n[0])}만<div style="color:#9ca3af">${n[3]}건</div></td></tr>`).join('')}</table></details>` : ''}
-    <div style="font-size:10px;color:#9ca3af;margin-top:2px">국토부 실거래 최근 ${M.months}개월(기준 ${M.asof}), 해제 거래 제외, 준공 ${M.old}년 이상만으로 낸 중간값. ${apt ? '금액 ÷ 전용면적' : '금액 ÷ 대지권 면적'}(1평 = 3.3058㎡)${ZP.some(x => x.properties.zi === i && (x.properties.approx || x.properties.cut)) ? '. <b style="color:#92400e">경계가 추정이라 구역 밖 거래가 섞였을 수 있음</b>' : ''}</div></div>`;
+    <div style="font-size:10px;color:#9ca3af;margin-top:2px">국토부 실거래 최근 ${M.months}개월${r.cv < M.months - 2 ? ` <b style="color:#92400e">중 ${r.cv}개월치만 수집됨</b>` : ''}(기준 ${M.asof}), 해제 거래 제외, 준공 ${M.old}년 이상만으로 낸 중간값. ${apt ? '금액 ÷ 전용면적' : '금액 ÷ 대지권 면적'}(1평 = 3.3058㎡)${ZP.some(x => x.properties.zi === i && (x.properties.approx || x.properties.cut)) ? '. <b style="color:#92400e">경계가 추정이라 구역 밖 거래가 섞였을 수 있음</b>' : ''}</div></div>`;
 }
 // ---------- 이 숫자들이 어디서 왔는지 ----------
 const TG = { o: ['공식', '#16a34a'], p: ['보도', '#ca8a04'], c: ['계산', '#2563eb'], e: ['추정', '#ea580c'], n: ['모름', '#6b7280'] };
@@ -424,6 +424,7 @@ function irr(cf) {  // [[연, 금액]] → 연 수익률 (pipeline/invest.py irr
 const flows = (pr, js, share, val, yr) => [[0, -(pr - js)], [Math.max(yr - 4, 0), -js],  // 매수 → 이주 때 전세금 반환 → 분담금 10·60·30% → 입주
   [Math.max(yr - 3.5, 0), -share * .1], [Math.max(yr - 1.75, 0), -share * .6], [yr, val - share * .3]];
 const isNew = (i, t) => { const ry = Z[i].properties.ry; return !!(ry && ZI.z[i].k === 'villa' && t[11] && t[11] >= ry); };  // 권리산정기준일 이후 신축일 수 있는 빌라
+const isOdd = (i, j) => !!ZI.z[i].x?.includes(j);  // 평당가가 구역 중간값에서 크게 벗어난 거래 (pipeline/invest.py odd())
 function invest(i, j, u) {
   // 계산 흐름 (재개발 투자 분석에서 흔히 쓰는 방식):
   //  매물(가장 최근 실거래) → 권리가액 추정 → 프리미엄 = 매수가 − 권리가액
@@ -433,7 +434,7 @@ function invest(i, j, u) {
   const Bz = ZI?.z?.[i], v = ZV?.z?.[i];
   if (!Bz || !v) return null;
   const A = assume(), T = Bz.t || [];
-  j = j ?? PICK[i]?.[0] ?? Math.max(T.findIndex(x => !isNew(i, x)), 0);  // 기본은 신축 빌라를 뺀 가장 최근 거래
+  j = j ?? PICK[i]?.[0] ?? [T.findIndex((x, k) => !isNew(i, x) && !isOdd(i, k)), T.findIndex(x => !isNew(i, x)), 0].find(k => k >= 0);  // 기본은 신축 빌라·특이가를 뺀 가장 최근 거래
   const t = T[j];
   if (!t || !t[2]) return null;
   const b = { k: Bz.k, n: Bz.n, yr: Bz.yr, ym: t[0], d: t[1], pr: t[2], ex: t[3], la: t[4], gj: t[5], fl: t[6], nm: t[7], js: t[8], jym: t[9], jsame: t[10], by: t[11] };
@@ -457,8 +458,8 @@ function invest(i, j, u) {
 function investHtml(i) {
   const r = invest(i);
   if (!r) return '';
-  const T = ZI.z[i].t || [], tl = t => `${isNew(i, t) ? '⚠신축 ' : ''}${ymS(t[0])}${t[1] ? '.' + String(t[1]).padStart(2, '0') : ''} · ${t[7] ? t[7].slice(0, 10) + ' ' : ''}${t[6] ? t[6] + '층 ' : ''}전용 ${t[3]}㎡ · ${eok(t[2])}`;
-  const pick = `<div style="display:flex;gap:4px;margin:3px 0"><select style="flex:1;font-size:11px;padding:3px" onchange="PICK[${i}]=[+this.value,${r.u}];zonePopup(Z[${i}])">${T.map((t, k) => `<option value="${k}" ${k === r.j ? 'selected' : ''}>${tl(t)}</option>`).join('')}</select>
+  const T = ZI.z[i].t || [], tl = (t, k) => `${isNew(i, t) ? '⚠신축 ' : ''}${isOdd(i, k) ? '⚠특이가 ' : ''}${ymS(t[0])}${t[1] ? '.' + String(t[1]).padStart(2, '0') : ''} · ${t[7] ? t[7].slice(0, 10) + ' ' : ''}${t[6] ? t[6] + '층 ' : ''}전용 ${t[3]}㎡ · ${eok(t[2])}`;
+  const pick = `<div style="display:flex;gap:4px;margin:3px 0"><select style="flex:1;font-size:11px;padding:3px" onchange="PICK[${i}]=[+this.value,${r.u}];zonePopup(Z[${i}])">${T.map((t, k) => `<option value="${k}" ${k === r.j ? 'selected' : ''}>${tl(t, k)}</option>`).join('')}</select>
     <select style="font-size:11px;padding:3px" onchange="PICK[${i}]=[${r.j},+this.value];zonePopup(Z[${i}])">${[59, 84].map(u => `<option value="${u}" ${u === r.u ? 'selected' : ''}>${u}㎡ 받기</option>`).join('')}</select></div>`;
   const { b, v } = r, row = (k, x, note = '') => `<tr><td>${k}</td><td style="text-align:right"><b>${x}</b>${note ? `<div style="color:#9ca3af;font-size:10px">${note}</div>` : ''}</td></tr>`;
   const e = x => x == null ? '<span style="color:#9ca3af">–</span>' : (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));

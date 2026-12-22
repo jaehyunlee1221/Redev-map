@@ -51,7 +51,7 @@ def summarize(ts, ring, rough, apt, hd=None):
               (('최근 1년', [t[k] for t in old if t[0] >= now]), ('1~2년 전', [t[k] for t in old if ym_back(24) <= t[0] < now]), ('2~3년 전', [t[k] for t in old if t[0] < ym_back(24)]))]
     rg = [t[k] for t in ring if t[k] and (apt or (age(t) or 0) >= OLD)]
     if len(rg) >= 5: o['r'] = [med(rg), len(rg)]
-    if hd and len(hd) >= 7:  # 우선공급 기준일 앞뒤 (도심복합): 기준일 뒤 거래는 대부분 새 집을 못 받는 값
+    if hd and len(hd) >= 7 and int(hd[:4]) * 100 + int(hd[5:7]) >= min([t[0] for t in old], default=0):  # 기준일이 자료 시작보다 앞이면 비교할 '전'이 없음  # 우선공급 기준일 앞뒤 (도심복합): 기준일 뒤 거래는 대부분 새 집을 못 받는 값
         c = int(hd[:4]) * 100 + int(hd[5:7])
         dd = int(hd[8:10]) if len(hd) >= 10 else 31
         a, b = [t[k] for t in old if (t[0], t[1]) <= (c, dd)], [t[k] for t in old if (t[0], t[1]) > (c, dd)]
@@ -64,12 +64,13 @@ def main():
     from .redev import Locator
     loc = Locator()
     gu = {p10[:5]: g for (g, _), p10 in loc.dong.items()}
-    where, src, cnt = {}, {}, {}
+    where, src, cnt, have = {}, {}, {}, {}
     since = ym_back(MONTHS)
     for kind in ('rh', 'rtms'):
         L, c = [], dict(전체=0, 해제=0, 위치모름=0)
         for f in (RAW / kind).glob('*/*.json'):
             if int(f.stem) < since: continue
+            have[kind, f.parent.name] = have.get((kind, f.parent.name), 0) + 1
             for r in json.loads(f.read_text(encoding='utf-8')):
                 c['전체'] += 1
                 if r.get('cdealType'): c['해제'] += 1; continue
@@ -91,7 +92,7 @@ def main():
             if q.get('approx') or q.get('sus') or q.get('cut'): rough.add(q['zi'])
     trees = {k: STRtree([p for p, _ in L]) for k, L in src.items() if L}
     ptree = STRtree(allp) if allp else None
-    out = {}
+    out, code = {}, {g: p10[:5] for (g, _), p10 in loc.dong.items()}
     for i, f in enumerate(zs):
         p, g = f['properties'], polys.get(i)
         apt = is_apt(p); kind = 'rtms' if apt else 'rh'
@@ -100,7 +101,7 @@ def main():
         ts = [L[k][1] for k in trees[kind].query(g, predicate='contains')]
         if not ts: continue
         ring = [L[k][1] for k in trees[kind].query(g.buffer(RING / 1e5)) if not len(ptree.query(L[k][0], predicate='within')) and g.distance(L[k][0]) * 1e5 <= RING]
-        out[str(i)] = dict(k='apt' if apt else 'villa', **summarize(ts, ring, i in rough, apt, p.get('hd')))
+        out[str(i)] = dict(k='apt' if apt else 'villa', cv=have.get((kind, code.get(p.get('gu'))), 0), **summarize(ts, ring, i in rough, apt, p.get('hd')))
     meta = dict(asof=str(date.today()), since=since, months=MONTHS, old=OLD, ring=RING, cnt=cnt)
     (OUT / 'zprice.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     v = [o['l'][0] for o in out.values() if o.get('l')]

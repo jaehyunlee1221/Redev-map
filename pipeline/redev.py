@@ -207,6 +207,21 @@ def split_poly(g, cs):
     return out
 
 
+def around(xy, area, known):
+    """추정 원에서 이미 고시된 다른 구역을 빼고, 빠진 만큼 키움 (후보지는 기존 구역과 겹치지 않음). 반쪽도 못 채우면 그냥 원"""
+    from shapely.ops import unary_union
+    from .features import m_per_deg, circle
+    kx, ky = m_per_deg(xy[1])
+    big = circle(*xy, area * 3, 8)
+    near = [g for g in known if g.intersects(big)]
+    if not near: return circle(*xy, area, 8)
+    u = unary_union(near)
+    for k in (1, 1.2, 1.5, 1.8, 2.2, 2.6, 3):
+        g = circle(*xy, area * k, 8).difference(u)
+        if g.area * kx * ky >= .97 * area: return g
+    return g if g.area * kx * ky > area / 2 else circle(*xy, area, 8)
+
+
 def add_dosim(pp, feats, loc):
     """도심복합지구: data/dosim.json(고시·공고·보도 정리)의 사업마다 점을 만들고 토지이용계획 경계(pp)를 붙임.
     경계가 없으면(후보지 등) 공고 면적의 추정 원은 main()에서. 경계만 있고 사업을 모르면 '단계 확인 필요'"""
@@ -218,7 +233,7 @@ def add_dosim(pp, feats, loc):
     geo, own, miss, i0 = [shape(f['geometry']) for f in pp], {}, [], {}
     for s in sites:
         xy = loc.find(s['gu'], s['j'])[0] if loc and s.get('j') else None
-        if xy and s.get('x') and Point(xy).distance(Point(s['x'], s['y'])) * 1e5 > 300: xy = None  # 지번을 잘못 찾은 것 (정리해 둔 좌표와 300m 넘게 다름)
+        if xy and s.get('x') and Point(xy).distance(Point(s['x'], s['y'])) * 1e5 > 300: print(f"  [확인] {s['n']}: 지번 위치와 정리해 둔 좌표가 300m 넘게 다름 → 지번 기준", flush=True)
         xy = xy or ([s['x'], s['y']] if s.get('x') else None)
         if not xy: miss.append(s['n']); continue
         q = Point(xy)
@@ -406,12 +421,13 @@ def main():
     fixed = check_polys(polys, feats, n0, _za())
     # 경계가 없는 사업(신통 대상지·초기 구역 등): 면적을 알면 같은 면적의 원을 '추정 범위'로 (approx=1, 지도에 점선·연하게)
     has = {f['properties']['zi'] for f in polys if 'zi' in f['properties']}
-    areas, napx = zone_areas(), 0
+    areas, napx, known = zone_areas(), 0, [shape(f['geometry']) for f in polys]
     for i, f in enumerate(feats):
         pr = f['properties']
         a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
         if i in has or not a or (pr.get('si', -1) >= 7): continue  # 착공 이후는 이미 공사장
         g = circle(*f['geometry']['coordinates'], a, 8)
+        if pr.get('ds') in (0, 1): g = around(f['geometry']['coordinates'], a, known)
         polys.append(dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)),
                           properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1}))
         napx += 1
