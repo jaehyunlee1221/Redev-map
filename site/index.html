@@ -516,7 +516,8 @@ function gist(i) {
   const sy = stuckYears(p), late = sy != null && STUCK[+p.si] && sy > STUCK[+p.si], syt = sy != null && sy >= 1 ? ` · 이 단계 ${sy.toFixed(sy < 10 ? 1 : 0)}년째` : '';
   L.push(SMALLG.includes(p.c) && +p.si < 2 ? ['사업 진행', 0, `조합설립 전 (서울 가로주택은 82%가 이 단계에 3년 넘게 머묾)${syt}`] : +p.si >= 3 ? ['사업 진행', late ? 1 : 2, `${p.s} 단계까지 옴`] : g ? ['사업 진행', g <= 2 ? 2 : g === 3 ? 1 : 0, `진행 가능성 ${GL[g - 1]} (${GNM[g - 1]})`] : x?.sig ? ['사업 진행', red >= 2 ? 0 : red ? 1 : 2, red ? `약한 점: ${x.sig.filter(q => q[2] === 0).map(q => q[0]).join('·')}` : '뚜렷한 약점 없음'] : ['사업 진행', null, '등급을 매길 자료가 부족']);
   { const q = L[L.length - 1]; if (!q[2].includes('년째')) { q[2] += syt; if (late) { q[2] += ' (더딘 편)'; if (q[1] === 2) q[1] = 1; } } }
-  if (o && sh) L.push(['분양 물량', sh < o[0] ? 0 : sh < o[1] * 1.05 ? 1 : 2, `분양 ${fmt(sh)}세대 / 추정 소유자 ${fmt(o[1])}명`]);
+  if (o && sh) { const m = p.eh > 100 ? Math.min(o[0], p.eh) : o[0];  // 소유자 추정이 기존 세대수보다 많으면 공동명의를 여러 명으로 센 것 → 기존 세대수로
+    L.push(['분양 물량', sh < m ? 0 : sh < Math.max(m * 1.2, o[0]) ? 1 : 2, `분양 ${fmt(sh)}세대 / 추정 소유자 ${fmt(m)}${o[0] > m ? '~' + fmt(o[0]) : ''}명`]); }
   if (b) {
     const rough = !!b.ap, hp = b.k === 'apt' || (r && (HP[hpKey(i, b.t[r.j])] || b.t[r.j][12]));
     L.push(['자료', !rough && hp && b.n >= 5 ? 2 : rough && !hp && !p.of ? 0 : 1, [rough ? '경계 추정' : '경계 확인', `최근 거래 ${b.n}건`, b.k === 'apt' ? '시세로 평가' : hp ? '공시가격 있음' : '공시가격 모름', p.of ? '고시된 비례율 있음' : ''].filter(Boolean).join(' · ')]);
@@ -682,7 +683,7 @@ function zonePopup(f, at, parcelLink) {
   const hh = (z.bh ? `${z.eh ? `기존 거주 ${fmt(z.eh)}세대 → ` : ''}<b>계획 ${fmt(z.bh)}세대</b>${z.eh ? ` (${Math.round(z.bh / z.eh * 100)}%)` : ''}${z.sh || z.rh ? `<br>분양 ${fmt(z.sh)} · 임대 ${fmt(z.rh)}` : ''}` : z.eh ? `기존 거주 ${fmt(z.eh)}세대` : '')
     + (z.bh && z.eh && z.bh < z.eh ? `<div style="color:#92400e;font-size:11px">기존 세대는 세입자 포함 거주 가구 수라, 다가구·쪽방이 밀집했거나 높이·경관 제한(예: 남산 고도지구)·큰 평형 위주면 새로 짓는 세대가 더 적을 수 있음</div>` : '')
     + (ow && z.sh ? `<div style="font-size:12px">추정 토지등소유자 ${ow[0] === ow[1] ? fmt(ow[0]) : fmt(ow[0]) + '~' + fmt(ow[1])}명 vs 분양 ${fmt(z.sh)}세대${z.sh < ow[0] ? ' <b style="color:var(--bad)">· 분양분이 추정 소유자보다 적음 (추정치 · 현금청산 많거나 1+1 제한 가능)</b>' : ''}</div>` : '');
-  const tr = (l, v) => `<tr><td>${l}</td><td style="text-align:right">${v}</td></tr>`;
+  const tr = (l, v) => `<tr><td style="white-space:nowrap;padding-right:6px;vertical-align:top">${l}</td><td style="text-align:right">${v}</td></tr>`;
   const ds = DLAB.filter(([k]) => z[k]).map(([k, l]) => tr(l, z[k])).join('')
     + (z.pd ? tr(`${z.s} (서울플랜+)`, z.pd) : '') + (z.st ? tr('신속통합기획', z.st) : '')
     + (z.ba ? tr('구역 면적', fmt(z.ba) + '㎡') : '') + (z.pf ? tr('계획 용적률', z.pf + '%') : '') + (z.fl ? tr('층수', z.fl) : '')
