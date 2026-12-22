@@ -510,7 +510,7 @@ function gist(i) {
   L.push(p.bx ? ['살 수 있나', 0, '지금 사면 원칙적으로 현금청산'] : r?.nw ? ['살 수 있나', 0, '최근 거래가 신축 빌라뿐 — 분양권 확인 필요'] : p.c === '도심복합' ? ['살 수 있나', 1, '무주택자가 조건을 갖춘 경우만'] : p.pm ? ['살 수 있나', 1, '허가·실거주 의무, 전세 못 낌'] : ['살 수 있나', 2, '알려진 매수 제한 없음']);
   if (r?.low) {
     const l = r.low, c = Math.round(l.cap / 100) * 100, no = r.gain <= 0;
-    L.push(['값', l.gain > 0 && (l.ann ?? 0) >= .04 ? 2 : no ? 0 : 1, c > 0 ? `보수적으로 봐도 본전인 값 <b>${eok(c)}</b> · ${r.b.ask ? '넣은 호가' : '최근 거래(지금 시세)'} ${eok(r.b.pr)}` : '보수적 가정에서는 얼마에 사도 안 남음']);
+    L.push(['값', l.gain > 0 && (l.ann ?? 0) >= .04 ? 2 : no ? 0 : 1, c > 0 ? `보수적으로 봐도 본전인 값 <b>${eok(c)}</b> · ${r.b.ask ? '넣은 호가' : '최근 거래(지금 시세)'} ${eok(r.b.pr)}${l.gain > 0 && l.ann != null ? ` → 보수적으로 연 ${(l.ann * 100).toFixed(1)}%` : ''}` : '보수적 가정에서는 얼마에 사도 안 남음']);
   } else L.push(['값', null, '계산할 거래·시세 자료가 없음']);
   const red = x?.sig?.filter(q => q[2] === 0).length;
   const sy = stuckYears(p), late = sy != null && STUCK[+p.si] && sy > STUCK[+p.si], syt = sy != null && sy >= 1 ? ` · 이 단계 ${sy.toFixed(sy < 10 ? 1 : 0)}년째` : '';
@@ -524,7 +524,7 @@ function gist(i) {
   }
   const S = Object.fromEntries(L.map(q => [q[0], q[1]])), v = S['값'];
   const V = S['살 수 있나'] === 0 ? [p.bx ? '지금 사면 안 되는 곳' : '분양권부터 확인할 곳', 0] : v == null ? ['돈 계산을 할 수 없는 곳', null] : v === 0 ? ['지금 값이면 비싼 곳', 0]
-    : S['사업 진행'] === 0 || S['분양 물량'] === 0 ? ['값은 맞아도 사업 위험이 큰 곳', 1] : v === 1 ? ['값을 깎아야 볼 만한 곳', 1] : S['자료'] === 0 ? ['숫자는 좋지만 자료가 약한 곳', 1] : S['사업 진행'] == null ? ['숫자는 좋음 · 진행 상황을 확인할 곳', 1] : p.c === '도심복합' ? ['볼 만한 곳', 1] : ['자세히 볼 만한 곳', 2];
+    : S['사업 진행'] === 0 || S['분양 물량'] === 0 ? ['값은 맞아도 사업 위험이 큰 곳', 1] : v === 1 ? [r.low.gain > 0 ? '남아도 크지 않은 곳' : '값을 깎아야 볼 만한 곳', 1] : S['자료'] === 0 ? ['숫자는 좋지만 자료가 약한 곳', 1] : S['사업 진행'] == null ? ['숫자는 좋음 · 진행 상황을 확인할 곳', 1] : p.c === '도심복합' ? ['볼 만한 곳', 1] : ['자세히 볼 만한 곳', 2];
   if (p.c === '도심복합' && S['살 수 있나']) V[0] = '무주택자만 · ' + V[0];
   return { L, V, r };
 }
@@ -682,7 +682,7 @@ function zonePopup(f, at, parcelLink) {
   const ow = ZS?.own?.[Z.indexOf(f)];
   const hh = (z.bh ? `${z.eh ? `기존 거주 ${fmt(z.eh)}세대 → ` : ''}<b>계획 ${fmt(z.bh)}세대</b>${z.eh ? ` (${Math.round(z.bh / z.eh * 100)}%)` : ''}${z.sh || z.rh ? `<br>분양 ${fmt(z.sh)} · 임대 ${fmt(z.rh)}` : ''}` : z.eh ? `기존 거주 ${fmt(z.eh)}세대` : '')
     + (z.bh && z.eh && z.bh < z.eh ? `<div style="color:#92400e;font-size:11px">기존 세대는 세입자 포함 거주 가구 수라, 다가구·쪽방이 밀집했거나 높이·경관 제한(예: 남산 고도지구)·큰 평형 위주면 새로 짓는 세대가 더 적을 수 있음</div>` : '')
-    + (ow && z.sh ? `<div style="font-size:12px">추정 토지등소유자 ${ow[0] === ow[1] ? fmt(ow[0]) : fmt(ow[0]) + '~' + fmt(ow[1])}명 vs 분양 ${fmt(z.sh)}세대${z.sh < ow[0] ? ' <b style="color:var(--bad)">· 분양분이 추정 소유자보다 적음 (추정치 · 현금청산 많거나 1+1 제한 가능)</b>' : ''}</div>` : '');
+    + (ow && z.sh ? `<div style="font-size:12px">추정 토지등소유자 ${ow[0] === ow[1] ? fmt(ow[0]) : fmt(ow[0]) + '~' + fmt(ow[1])}명 vs 분양 ${fmt(z.sh)}세대${z.sh < (z.eh > 100 ? Math.min(ow[0], z.eh) : ow[0]) ? ' <b style="color:var(--bad)">· 분양분이 추정 소유자보다 적음 (추정치 · 현금청산 많거나 1+1 제한 가능)</b>' : ''}</div>` : '');
   const tr = (l, v) => `<tr><td style="white-space:nowrap;padding-right:6px;vertical-align:top">${l}</td><td style="text-align:right">${v}</td></tr>`;
   const ds = DLAB.filter(([k]) => z[k]).map(([k, l]) => tr(l, z[k])).join('')
     + (z.pd ? tr(`${z.s} (서울플랜+)`, z.pd) : '') + (z.st ? tr('신속통합기획', z.st) : '')
