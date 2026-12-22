@@ -115,10 +115,10 @@ def main():
     num = lambda v: float(str(v or "").replace(",", "") or 0)
     src = defaultdict(list)  # 종류별 [(좌표, 행, pnu)]
     for kind in ('rh', 'rtms', 'rhrent', 'aptrent'):
-        for sgg, r in trades(kind):
+        for sgg, r in trades(kind, 36 if kind in ('rh', 'rtms') else 24):  # 매매는 시점수정을 하므로 3년까지
             xy, pnu = place(sgg, r.get('umdNm', ''), r.get('jibun', ''))
             if xy: src[kind].append((Point(xy), r, pnu))
-    print('최근 24개월 실거래 위치 찾음:', {k: len(v) for k, v in src.items()}, flush=True)
+    print('최근 실거래(매매 36개월·전세 24개월) 위치 찾음:', {k: len(v) for k, v in src.items()}, flush=True)
     zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']
     polys, rough = {}, set()  # rough: 경계가 추정 원이거나 의심되는 구역 → 구역 밖 거래가 섞일 수 있음
     for f in json.loads((OUT / 'zonepoly.geojson').read_text(encoding='utf-8'))['features']:
@@ -174,18 +174,18 @@ def main():
         v = sorted(t[2] / t[12] for o in out.values() if o['k'] == k for t in o['t'] if t[12])
         if v: print(f'  {k} 실거래가 ÷ 공시가격: 중위 {v[len(v) // 2]:.2f}배 (10% {v[len(v) // 10]:.2f} ~ 90% {v[len(v) * 9 // 10]:.2f}, {len(v)}건)', flush=True)
     cf = OUT / 'cands.geojson'
-    if cf.exists() and src['rh']:  # 구역 밖 후보 블록: 최근 24개월 빌라 대지 평당 매매가 중위 (신축 제외: 준공 10년 이내)
+    if cf.exists() and src['rh']:  # 구역 밖 후보 블록: 최근 36개월(지금 시세로 환산) 빌라 대지 평당 매매가 중위 (신축 제외: 준공 10년 이내)
         cs, tree = json.loads(cf.read_text(encoding='utf-8')), STRtree([pt for pt, _, _ in src['rh']])
         for c in cs['features']:
             v = []
             for k in tree.query(shape(c['geometry']), predicate='contains'):
                 r = src['rh'][k][1]
                 la = num(r.get('landAr'))
-                if 5 <= la <= 200 and date.today().year - int(num(r.get('buildYear')) or 0) > 10: v.append(num(r['dealAmount']) / (la / 3.3058))
+                if 5 <= la <= 200 and date.today().year - int(num(r.get('buildYear')) or 0) > 10: v.append(num(r['dealAmount']) * now['villa'](r['_sgg'], r['_ym']) / (la / 3.3058))
             if len(v) >= 3: c['properties'].update(pl=round(statistics.median(v)), pn=len(v))
         cf.write_text(json.dumps(cs, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     meta = dict(asof=str(date.today()), gaps=gaps, to_cs={k: v for k, (v, _) in rem_log.items()}, build_y=BUILD_Y, pre_y=PRE_Y,
-                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 24개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도, 공시가격, 공시연도, 지금 시세로 환산한 금액]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
+                note='매수는 구역 안(경계 없으면 면적 기준 원) 최근 36개월 매매를 최근 순으로(t: [연월, 일, 금액, 전용, 대지지분, 공시지가, 층, 이름, 전세, 전세 연월, 같은 건물 여부, 준공연도, 공시가격, 공시연도, 지금 시세로 환산한 금액]). 전세는 같은 건물·전용 ±3㎡ 가장 최근(없으면 구역 안 ±3㎡)')
     (OUT / 'zinvest.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"투자 기초 숫자 {len(out)}곳 (빌라 {sum(v['k'] == 'villa' for v in out.values())} · 아파트 {sum(v['k'] == 'apt' for v in out.values())} · 전세 있음 {sum(1 for v in out.values() if v['js'])})", flush=True)
     print('  단계 사이 중위 기간(년):', gaps, flush=True)

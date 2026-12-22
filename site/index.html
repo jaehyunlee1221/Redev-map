@@ -764,7 +764,7 @@ function candPopup(f, at) {
   new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '300px' }).setLngLat(at || b[0]).setHTML(`<span class="badge" style="background:#0e7490">숨은 후보</span> <b style="font-size:14px">${p.n}</b><br><span style="color:#6b7280">${p.gu} · 정비사업 없음 (공식 후보지 아님)</span>
     <table style="width:100%;margin-top:6px;font-size:12px">${tr('면적 (대략)', p.ha + 'ha')}${tr('노후도', `<b>${pct(p.r)}</b> (${fmt(p.nb)}동)`)}${tr('호수밀도', p.hd + ' /ha')}${tr('과소필지', pct(p.sm))}
       ${tr('추정 소유자', fmt(p.ow) + '명')}${tr('현재 용적률', p.fr != null ? p.fr + '%' : '–')}${tr('최근 5년 신축', pct(p.nw || 0))}${p.st != null ? tr('지하철역', fmt(p.st) + 'm') : ''}
-      ${p.pl ? tr('빌라 대지 평당', `${fmt(p.pl)}만원 (최근 24개월 ${p.pn}건 중위)`) : ''}</table>
+      ${p.pl ? tr('빌라 대지 평당', `${fmt(p.pl)}만원 (최근 3년 ${p.pn}건을 지금 시세로 맞춘 중위)`) : ''}</table>
     ${p.cj ? '<div style="color:#92400e;font-size:12px;margin-top:4px">재정비촉진지구(뉴타운) 안 — 존치·해제 구역일 수 있으니 촉진계획을 확인하세요</div>' : ''}
     ${p.rel ? `<div style="color:#92400e;font-size:12px;margin-top:4px">과거 이력: ${p.rel}</div>` : ''}
     ${s ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#f9fafb;border-left:4px solid ${GCOL[s.g - 1]};font-size:12px">지정된다면 진행 가능성 <b style="color:${GCOL[s.g - 1]};font-size:15px">${GL[s.g - 1]}</b> (초기 재개발 구역들과 비교, 구분력 약함)
