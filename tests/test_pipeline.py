@@ -349,7 +349,7 @@ def test_irr_size_gj():
     from pipeline.features import gj_at, apt_site
     assert abs(irr([(0, -100), (2, 121)]) - 0.1) < 1e-6 and irr([(0, 5), (1, 5)]) is None
     f = flows(40000, 20000, 58300, 135000, 11.9)
-    assert abs(sum(c for _, c in f) - (135000 - 40000 - 58300)) < 1e-6 and 0.06 < irr(f) < 0.08
+    assert abs(sum(c for _, c in f) - (135000 - 40000 * 1.011 - 58300)) < 1e-6 and 0.06 < irr(f) < 0.08
     assert size_adj(2000, 50, .2) == 3 ** .2 and size_adj(None, 50, .2) == 1
     P = N(gh={'a': [100, 200]}, gy=[2014, 2017]); p = dict(p='a', gj=400)
     assert gj_at(P, p, 2015) == 100 and gj_at(P, p, 2017) == 200 and gj_at(P, p, 2010) == 100
@@ -602,7 +602,7 @@ def test_gongsi_appraise():
     assert appraise(dict(b, hp=30000)) == 60000 and appraise(dict(b, hp=30000, of=dict(kh=1.65))) == 49500 and appraise(dict(b, hp=50000)) == 70000
     assert 25200 < appraise(b) < 35000 and appraise(dict(k='apt', pr=120000, ex=84)) == 120000
     r = calc(dict(b, hp=30000, yr=8, of=dict(r=90, s84=100000)), dict(v84=200000))
-    assert r['right'] == 54000 and r['total'] == 70000 - 54000 + 100000 and r['gain'] == 84000
+    assert r['right'] == 54000 and abs(r['total'] - (70000 - 54000 + 100000 + 1540)) < 1e-6 and abs(r['gain'] - 82460) < 1e-6
 
 
 def test_fill_polys(monkeypatch):

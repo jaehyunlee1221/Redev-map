@@ -218,22 +218,27 @@ def irr(cf):
     return (lo + hi) / 2
 
 
+def tax(pr):
+    """취득세 (1주택 기준, 만원)"""
+    return pr * (.011 if pr <= 6e4 else .022 if pr <= 9e4 else .033)
+
+
 def flows(pr, js, share, val, yr):
-    """돈이 나가고 들어오는 시점: 매수(전세 끼면 차액) → 이주(입주 4년 전)에 전세금 반환 → 분담금 계약 10%(착공)·중도 60%·잔금 30%(입주) → 입주 때 신축 시세"""
-    return [(0, -(pr - (js or 0))), (max(yr - 4, 0), -(js or 0)), (max(yr - 3.5, 0), -share * .1), (max(yr - 1.75, 0), -share * .6), (yr, val - share * .3)]
+    """돈이 나가고 들어오는 시점: 매수(전세 끼면 차액, 취득세 포함) → 이주(입주 4년 전)에 전세금 반환 → 분담금 계약 10%(착공)·중도 60%·잔금 30%(입주) → 입주 때 신축 시세"""
+    return [(0, -(pr - (js or 0)) - tax(pr)), (max(yr - 4, 0), -(js or 0)), (max(yr - 3.5, 0), -share * .1), (max(yr - 1.75, 0), -share * .6), (yr, val - share * .3)]
 
 
 def calc(b, v, u=84):
     """지도(site/index.html invest())와 같은 계산 — 로그 점검용
     권리가액 = appraise() × 비례율(고시된 추정비례율 우선)
-    조합원분양가 = 고시된 값, 없으면 같은 평형 주변 신축 시세 × MEM / 총투자금 = 프리미엄 + 조합원분양가 / 안전마진 = 신축 시세 − 총투자금"""
+    조합원분양가 = 고시된 값, 없으면 같은 평형 주변 신축 시세 × MEM / 총투자금 = 프리미엄 + 조합원분양가 + 취득세 / 안전마진 = 신축 시세 − 총투자금"""
     a = appraise(b) if b.get('pr') and v else None
     if a is None: return None
     of = b.get('of') or {}
     right = a * of.get('r', RATIO) / 100
     val = v.get(f'v{u}') or v['v84']
     sale = of.get(f's{u}') or val * (MEMA if b['k'] == 'apt' else MEM) / 100
-    total = b['pr'] - right + sale
+    total = b['pr'] - right + sale + tax(b['pr'])
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,
                 gain=val - total, ann=irr(flows(b['pr'], b.get('js'), sale - right, val, yr)), yr=yr)
