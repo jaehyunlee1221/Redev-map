@@ -343,12 +343,15 @@ def fit_blocks(polys, feats, loc, areas, n0):
     dp = OUT / 'dongs.geojson'
     near = Near(loc, [(f['properties']['c'], shape(f['geometry'])) for f in json.loads(dp.read_text(encoding='utf-8'))['features']]) if dp.exists() else None
     of = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
-    todo = []
+    todo, est = [], {}
     for i, f in enumerate(feats):
         pr = f['properties']
         a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
+        hs = 0
+        if not a and i not in of and (pr.get('bh') or 0) >= 100:  # 면적을 모르면 계획 세대수로 어림 (경계를 아는 구역의 세대당 구역 면적 중위)
+            a = pr['bh'] * (45 if is_apt(pr) else 54 if '도시정비' in (pr.get('t') or '') else 60); hs = 1
         if (i in of and not of[i]['properties'].get('approx')) or not a or (pr.get('si', -1) >= 7 and i not in of): continue  # 착공 이후는 이미 공사장
-        todo.append((a, i))
+        todo.append((a, i)); est[i] = hs
     solid = [shape(f['geometry']) for f in polys if not any(f['properties'].get(k) for k in ('approx', 'sus'))]
     tree, extra, n = STRtree(solid), [], dict(필지=0, 원=0)
     for a, i in sorted(todo):  # 작은 구역부터. 먼저 맞춘 범위와도 겹치지 않게
@@ -360,11 +363,11 @@ def fit_blocks(polys, feats, loc, areas, n0):
         n['필지' if g is not None else '원'] += 1
         if g is not None: extra.append(g)
         else: g = around(xy, a, solid) if pr.get('ds') in (0, 1) else circle(*xy, a, 8)
-        new = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1, **({'bk': 1} if g is (extra[-1] if extra else None) else {})})
+        new = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1, **({'bk': 1} if g is (extra[-1] if extra else None) else {}), **({'hs': 1} if est[i] else {})})
         if i in of: polys[next(k for k, f in enumerate(polys) if f is of[i])] = new
         else: polys.append(new)
     for f in polys: f.pop('_in', None)
-    print(f'  경계 없는 사업 {len(todo)}곳의 추정 범위: 필지 모음 {n["필지"]} · 원 {n["원"]}', flush=True)
+    print(f'  경계 없는 사업 {len(todo)}곳의 추정 범위: 필지 모음 {n["필지"]} · 원 {n["원"]} (면적을 몰라 세대수로 어림 {sum(est.values())}곳)', flush=True)
 
 
 def add_notices(feats, loc=None):
