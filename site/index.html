@@ -42,6 +42,9 @@
   .x { position:absolute; right:10px; top:8px; border:0; background:none; font-size:20px; color:var(--muted); }
   .maplibregl-ctrl-group button { width:36px; height:36px; }
   @media (max-width:640px) {
+    #bar b { background:var(--bg); border-radius:8px; padding:8px 10px; }
+    body:has(.maplibregl-popup) #legend, body:has(.maplibregl-popup) .maplibregl-ctrl-bottom-right { display:none; }  /* 구역 창을 볼 때는 단계 버튼·축척이 가리지 않게 */
+    .maplibregl-popup-content { max-height:64vh; }
     #bar { flex-wrap:nowrap; overflow-x:auto; right:0; padding:0 10px 6px 0; scrollbar-width:none; } #bar::-webkit-scrollbar { display:none; } #bar > * { flex:none; }
     .maplibregl-ctrl-bottom-right { bottom:112px; } #legend { right:10px; bottom:8px; }
     #panel { left:0; right:0; top:auto; bottom:0; width:auto; max-height:55%; border-radius:14px 14px 0 0; }
@@ -63,6 +66,7 @@
   <button id="zl">정비사업 목록</button>
   <button id="rc" style="font-weight:600">투자 추천</button>
   <button id="fv">관심 구역</button>
+  <button id="nv">내 매물</button>
   <button id="sp">역세권·도심복합</button>
   <button id="cd">숨은 후보</button>
   <button id="ch">변경 소식</button>
@@ -505,20 +509,45 @@ const isOdd = (i, j) => !!ZI.z[i].x?.includes(j);  // 평당가가 구역 중간
 // ---------- 지금 나온 매물 (집 PC의 네이버 매물 기록, 열쇠가 있는 브라우저만) ----------
 let LS = null;
 const LURL = 'https://raw.githubusercontent.com/jaehyunlee1221/Redev-map/listings/listings.enc';
+let LERR = '';  // 못 읽은 이유
+const lkey = () => { try { return localStorage.getItem('lkey'); } catch (e) { return null; } };
+function takeKey(t) {  // 주소 전체나 열쇠만 받아 이 브라우저에 저장. 열쇠 = 32바이트(43글자)
+  const h = /(?:[#&]k=|^\s*)([\w-]{43})(?![\w-])/.exec(t || '');
+  if (h) try { localStorage.setItem('lkey', h[1]); } catch (e) {}
+  return h?.[1];
+}
 async function loadListings() {  // 주소 #k=… 로 한 번 열면 열쇠를 이 브라우저에 저장. 암호문은 listings 가지 (pipeline/listings.py)
-  const h = /[#&]k=([\w-]+)/.exec(location.hash);
-  let k = null;
-  try { if (h) { localStorage.setItem('lkey', h[1]); history.replaceState(null, '', location.pathname + location.search); } k = localStorage.getItem('lkey'); } catch (e) { k = h?.[1]; }
-  if (!k) return;
+  const had = /[#&]k=/.test(location.hash), h = had && takeKey(location.hash);
+  if (had) history.replaceState(null, '', location.pathname + location.search);
+  const k = h || lkey();
+  LERR = had && !h ? '주소의 열쇠가 잘려 있음 — 메모장의 주소를 끝까지 복사하세요' : '';
+  if (!k || !ZI?.z) return;
   try {
     const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').trim()), c => c.charCodeAt(0));
-    const r = await fetch(LURL, { cache: 'no-store' });
-    if (!r.ok) throw new Error('매물 파일 ' + r.status);
+    const r = await fetch(LURL + '?t=' + Math.floor(Date.now() / 3e5));
+    if (!r.ok) throw new Error('매물 파일을 못 받음 (' + r.status + ')');
     const d = b64(await r.text()), key = await crypto.subtle.importKey('raw', b64(k), 'AES-GCM', false, ['decrypt']);
-    const z = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12));
-    LS = JSON.parse(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
-    Z.forEach((f, i) => { const v = LS.z[favKey(f.properties)]; if (v && ZI?.z?.[i]) addListings(i, v); });
-  } catch (e) { console.warn('매물을 못 읽음', e); LS = null; }
+    const z = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12)).catch(() => { throw new Error('열쇠가 맞지 않음'); });
+    if (typeof DecompressionStream === 'undefined') throw new Error('브라우저가 오래됨 (iOS 16.4 이상 필요)');
+    const J = JSON.parse(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    Object.values(ZI.z).forEach(b => { if (b.ls != null) { b.t = b.t.filter(t => !t[17]); b.t.forEach(t => { delete t[18]; }); delete b.ls; } });  // 다시 읽을 때 두 번 붙지 않게
+    LS = J;
+    Z.forEach((f, i) => { const v = LS.z[favKey(f.properties)]; if (v && ZI.z[i]) addListings(i, v); });
+  } catch (e) { LERR = e.message || '연결 실패'; }
+  if (document.querySelector('.maplibregl-popup') && popZ != null && Z[popZ]) zonePopup(Z[popZ]);  // 이미 열린 구역 창에도 바로 보이게
+  if ($('nv_t')) minePanel();
+}
+addEventListener('hashchange', () => { if (/[#&]k=/.test(location.hash)) loadListings().then(minePanel); });  // 이미 열린 탭에 주소를 붙여넣으면 새로고침이 안 되므로
+function minePanel() {  // 내 매물: 연결 상태 + 열쇠 넣기
+  const n = Object.values(ZI?.z || {}), c = n.filter(b => b.ls), on = !!LS;
+  $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>내 매물</h3>
+    <div style="font-weight:600;color:var(--${on ? 'ok' : LERR ? 'bad' : 'muted'})">${on ? `연결됨 · ${LS.at} 기준 · ${c.length}곳 ${fmt(c.reduce((a, b) => a + b.ls, 0))}건` : LERR ? '못 읽음: ' + LERR : '이 브라우저에는 연결되지 않음'}</div>
+    ${on ? '<div class="note">구역을 누르면 "지금 나온 매물"이 보입니다. 재건축 아파트 위주이고 빌라 매물은 없습니다.</div>' + c.map(b => [+Object.keys(ZI.z).find(i => ZI.z[i] === b), b]).sort((x, y) => y[1].ls - x[1].ls).map(([i, b]) => `<div class="zi" data-i="${i}"><b>${Z[i].properties.n}</b> <span style="color:#6b7280;font-size:12px">${Z[i].properties.gu || ''} · ${Z[i].properties.s || ''} · ${b.ls}건</span></div>`).join('') : ''}
+    <label style="display:block;margin-top:10px;font-size:12px">${on ? '다른 열쇠로 바꾸기' : 'PC의 my_map_link.txt에 있는 주소를 붙여넣기'}<input id="nv_t" type="password" autocomplete="off" style="width:100%;padding:8px;margin-top:4px"></label>
+    <button id="nv_ok" style="width:100%;padding:9px;margin-top:6px">연결</button>`;
+  closePop(); $('panel').style.display = 'block';
+  $('nv_ok').onclick = () => { if (takeKey($('nv_t').value)) { LS = null; loadListings(); } else { LERR = '열쇠를 찾을 수 없음 — 주소를 끝까지 복사했는지 확인하세요'; minePanel(); } };
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 function addListings(i, v) {  // 매물 → 거래 행 모양으로 뒤에 붙임. 대지지분·전세·감정가 기준은 대표 아파트를 전용면적 비율로 맞추고, 매수가만 호가
   const b = ZI.z[i], rp = b.t.slice(0, b.nr || 0).find(t => b.k === 'apt' || t[15]);
@@ -542,7 +571,7 @@ function silvHtml(i) {  // 이 구역 입주권·분양권 실거래 (국토부,
 }
 function listHtml(i) {  // 싼 순 5건 + 판단
   const T = ZI?.z?.[i]?.t || [], L = T.map((t, j) => [t, j]).filter(([t]) => t[17]).sort((a, b) => a[0][17][4] - b[0][17][4]);
-  if (!L.length) return '';
+  if (!L.length) return LS ? (ZI?.z?.[i]?.k === 'apt' ? '<div style="margin-top:8px;font-size:12px;color:#6b7280">지금 나온 매물: 봇이 모은 기록에 없음</div>' : '') : lkey() || LERR ? `<div style="margin-top:8px;font-size:12px;color:var(--bad)">내 매물: ${LERR || '읽는 중…'} <a href="#" onclick="minePanel();return false">연결 확인</a></div>` : '';
   const e = x => (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#ecfdf5;border-left:4px solid #059669;font-size:12px"><b>지금 나온 매물 ${L.length}건</b> <span style="color:#6b7280;font-size:11px">네이버 · ${LS.at} 기준 · 싼 순</span>
     ${L.slice(0, 5).map(([t, j]) => { const l = t[17], r = invest(i, j); return `<div style="padding:4px 0;border-top:1px solid #d1fae5"><a href="#" onclick="PICK[${i}]=[${j}];zonePopup(Z[${i}]);return false"><b>${eok(l[4])}</b></a> ${l[0]} 전용 ${l[1]}㎡ ${l[3] ? String(l[3]).replace(/동$/, '') + '동 ' : ''}${l[2] ? l[2] + '층' : ''} <a href="https://fin.land.naver.com/articles/${encodeURIComponent(l[9])}" target="_blank" rel="noopener" style="font-size:11px">네이버</a>
@@ -804,6 +833,7 @@ function zonePopup(f, at, parcelLink) {
     `${z.c ? `<span class="badge" style="background:${ccol(z.c)}">${z.c}</span> ` : ''}<b style="font-size:14px">${z.n}</b> <a href="#" onclick="setFav(${i});return false" title="관심 구역" style="font-size:17px;text-decoration:none;color:#ca8a04">${FAV.includes(favKey(z)) ? '★' : '☆'}</a><br><span style="color:#6b7280">${[z.gu, z.c ? '' : z.t, z.pp, z.gp].filter(Boolean).join(' · ')}</span>
      <div style="margin-top:6px">현재 단계 <b style="color:${scol(si)}">${z.s || '미상'}</b>${si < 0 && z.ds == null ? ' <span style="color:#9ca3af">(후보·계획 단계)</span>' : ''}${z.op ? ` <span style="color:#6b7280">· 시행 ${z.op}</span>` : ''}</div>
      ${si < 7 ? gistHtml(i) : ''}
+     ${listHtml(i)}
      ${z.bx ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fef2f2;border-left:4px solid var(--bad);font-size:12px"><b style="color:var(--bad)">매수 제한</b> ${z.bx} — 지금 사면 원칙적으로 새 아파트를 못 받고 현금청산 (투기과열지구 조합원 지위 양도 제한). 매도인의 10년 보유·5년 거주 등 예외는 조합·구청에 확인</div>` : ''}
      ${z.pm ? `<div style="margin-top:4px;color:#92400e;font-size:11px">${z.pm} — 허가와 실거주 의무 확인 필요</div>` : ''}
      ${z.cv ? `<div style="margin-top:4px;padding:6px 8px;border-radius:6px;background:#fffbeb;border-left:4px solid var(--warn);font-size:12px"><b>매수 조건</b> ${z.cv}</div>` : ''}
@@ -816,7 +846,6 @@ function zonePopup(f, at, parcelLink) {
      ${priceHtml(i)}
      ${sigHtml(i)}
      ${valueHtml(i)}
-     ${listHtml(i)}
      ${silvHtml(i)}
      ${investHtml(i)}
      ${riskHtml(i)}
@@ -916,6 +945,7 @@ function changePanel() {  // 지난 배포와 비교해 바뀐 구역
     fly([c.x, c.y]); const z = Z.find(f => f.properties.n === c.n && (f.properties.gu || '') === c.gu); if (z) zonePopup(z); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 $('cd').onclick = () => $('panel').style.display === 'block' && $('cg') ? (candShow(false), $('panel').style.display = 'none') : candPanel();
+$('nv').onclick = minePanel;
 $('fv').onclick = favPanel;
 $('sp').onclick = () => $('panel').style.display === 'block' && $('xc') ? $('panel').style.display = 'none' : specialPanel();
 $('ch').onclick = () => $('panel').style.display === 'block' && $('panel').querySelector('h3')?.textContent === '변경 소식' ? $('panel').style.display = 'none' : changePanel();
