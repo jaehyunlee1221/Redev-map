@@ -3,5 +3,6 @@ site/data/
 __pycache__/
 .pytest_cache/
 .env
+my_map_link.txt
 .venv/
 logs/

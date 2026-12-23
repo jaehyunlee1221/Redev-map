@@ -582,11 +582,17 @@ def test_dosim_places():
     assert 0 < (a['y'] - b['y']) * 111000 < 500 and abs(a['x'] - b['x']) * 88000 < 300  # 북측은 인근 지구 바로 북쪽
 
 
-def test_odd_trade():
-    """시세의 절반도 안 되는 거래(지분·특수관계 등)는 투자 계산의 기본 매물에서 빠짐"""
-    from pipeline.invest import odd
-    T = [[202611, 1, 22600, 40, 42], [202610, 1, 85000, 52, 25], [202609, 1, 70000, 50, 26]]
-    assert odd(T, False, [t[2] / t[4] for t in T] + [3000, 2900]) == [0] and odd(T, False, [500, 3000]) == [] and odd([[202611, 1, 9000, 50, None]], False, [3000] * 6) == []
+def test_odd_and_typical():
+    """특이가는 빼고, 대표 매물은 거래 한 건이 바뀌어도 거의 안 움직임"""
+    from pipeline.invest import odd, typical, appraise
+    row = lambda pr, la, js=None, at=0, oc=None: [202611, 1, pr, 50.0, la, 5e6, '3', 'A', js, 202610 if js else None, 1, 1995, None, None, pr, at, oc]
+    T = [row(9000, 30)] + [row(p, 30, 12000) for p in (90000, 93000, 96000, 90000, 99000)]
+    assert odd(T, False) == [0] and odd(T[:3], False) == []
+    a = typical(T[1:], False)
+    assert a[14] == 93000 and a[7] == '대표' and a[6] == 5 and abs(a[8] - 12000) < 600 and typical(T[1:3], False) is None
+    b = typical([row(60000, 20)] + T[1:], False)
+    assert abs(b[14] / a[14] - 1) < .03
+    assert appraise(dict(k='villa', at=1, pr=80000, hp=None, oc=60000)) == 60000 and appraise(dict(k='villa', at=1, pr=80000, hp=None, oc=None)) is None
 
 
 def test_gongsi_appraise():
@@ -682,3 +688,23 @@ def test_cleanup_parse_attach(tmp_path, monkeypatch):
     F = [dict(properties=dict(gu='용산구', a='가동 10-2', n='가1')), dict(properties=dict(gu='용산구', a='가동 10-2', n='가동 모아', c='모아타운'))]
     cleanup.attach(F, L())
     assert F[0]['properties']['ow'] == 323 and F[0]['properties']['ba'] == 24924.7 and 'ow' not in F[1]['properties']
+
+
+def test_listings(tmp_path):
+    """네이버 매물 → 구역: 이름·준공이 맞는 단지만, 사라졌거나 오래된 매물 제외. 암호문은 열쇠로만 풀림"""
+    import base64, gzip, json, sqlite3, time
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from pipeline import listings as li
+    assert li.same('자양우성1차아파트', 1988, '우성1차', 1988) and not li.same('우성1차', 1988, '우성2차', 1988)
+    assert not li.same('한양', 1978, '한양', 1999)
+    (tmp_path / 'complexes.json').write_text(json.dumps({'1121510500': {'list': [dict(no='1', name='우성1차', approve='19881201', hh=600), dict(no='2', name='우성2차', approve='1989', hh=400)]}}), encoding='utf-8')
+    db = sqlite3.connect(tmp_path / 'deals.sqlite3')
+    db.execute('create table unit (uid integer primary key, complex_no, area, floor, bldg, last_price, first_seen, first_price, cuts, last_cut, article_no, gone, last_seen)')
+    day = time.strftime('%Y-%m-%d')
+    for cx, pr, gone, seen in [('1', 150000, None, day), ('1', 140000, None, day), ('1', 90000, day, day), ('1', 80000, None, '2020-01-01'), ('2', 130000, None, day)]:
+        db.execute('insert into unit (complex_no, area, floor, bldg, last_price, first_seen, first_price, cuts, article_no, gone, last_seen) values (?,59.9,?,?,?,?,?,0,?,?,?)', (cx, '3/15', '101동', pr, day, pr, '77', gone, seen))
+    db.commit(); db.close()
+    out = li.by_zone(*li.read(tmp_path), {'광진구|자양우성': [['1121510500', '자양우성1차', 1988]], '광진구|없음': [['1121510500', '현대', 1988]]})
+    assert [r[4] for r in out.pop('광진구|자양우성')] == [140000, 150000] and not out
+    key = bytes(range(32)); d = base64.b64decode(li.seal(dict(a='가'), key))
+    assert json.loads(gzip.decompress(AESGCM(key).decrypt(d[:12], d[12:], None))) == dict(a='가')
