@@ -524,7 +524,8 @@ function addListings(i, v) {  // 매물 → 거래 행 모양으로 뒤에 붙�
   if (!rp) return;
   const med = a => { a = [...a].sort((x, y) => x - y); const h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
   const u0 = rp[14] / rp[3], L = v.filter(l => { const q = l[4] / l[1] / u0; return q > .5 && q < 2.5; });  // 값이 말이 안 되면 다른 단지·오타로 봄
-  if (L.length >= 3) rp[18] = [Math.round(med(L.map(l => l[4] / l[1])) * rp[3] / 100) * 100, L.length];  // 대표 매물 값 = 지금 호가의 중간값
+  const near = L.filter(l => Math.abs(l[1] / rp[3] - 1) <= .2), M = near.length >= 3 ? near : L;  // 큰 평형일수록 ㎡당 값이 싸서 비슷한 평형끼리
+  if (M.length >= 3) rp[18] = [Math.round(med(M.map(l => l[4] / l[1])) * rp[3] / 100) * 100, M.length];  // 대표 매물 값 = 지금 호가의 중간값
   b.ls = L.length;
   L.forEach(l => { const s = l[1] / rp[3], x = c => rp[c] ? Math.round(rp[c] * s) : null; b.t.push([rp[0], 0, x(14), l[1], rp[4] ? rp[4] * s : null, rp[5], l[2], l[0], x(8), rp[9], 0, rp[11], x(12), rp[13], x(14), rp[15], x(16), l]); });
 }

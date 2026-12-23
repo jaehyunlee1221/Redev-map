@@ -698,6 +698,8 @@ def test_listings(tmp_path):
     from pipeline import listings as li
     assert li.same('자양우성1차아파트', 1988, '우성1차', 1988) and not li.same('우성1차', 1988, '우성2차', 1988)
     assert not li.same('한양', 1978, '한양', 1999)
+    assert li.same('한보미도맨션2', 1985, '한보미도맨션1,2차', 1983) and li.same('쌍용대치아파트1동,2동,3동', 1983, '대치쌍용1차', 1983)
+    assert li.same('삼익가든', 1984, '삼익맨션(삼익가든)', 1984) and not li.same('신반포4', 1979, '신반포2차', 1978) and not li.same('반포미도', 1987, '반포미도2차', 1989)
     (tmp_path / 'complexes.json').write_text(json.dumps({'1121510500': {'list': [dict(no='1', name='우성1차', approve='19881201', hh=600), dict(no='2', name='우성2차', approve='1989', hh=400)]}}), encoding='utf-8')
     db = sqlite3.connect(tmp_path / 'deals.sqlite3')
     db.execute('create table unit (uid integer primary key, complex_no, area, floor, bldg, last_price, first_seen, first_price, cuts, last_cut, article_no, gone, last_seen)')

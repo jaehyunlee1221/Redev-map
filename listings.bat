@@ -12,6 +12,9 @@ if /i "%~1"=="remove" (
   goto :end
 )
 if not exist logs mkdir logs
+(
+  git pull --rebase --autostash -q 2>nul
+)
 if not exist .venv\Scripts\python.exe (
   py -3 -m venv .venv 2>nul || python -m venv .venv
 )

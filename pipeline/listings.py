@@ -12,21 +12,31 @@ from .common import ROOT
 
 SITE = 'https://jaehyunlee1221.github.io/Redev-map/'
 FRESH = 3  # 며칠 안에 본 매물만
+NEW = int(time.strftime('%Y')) - 15  # 이보다 새 아파트는 정비 대상이 아님
 
 
-def key_name(s):
-    s = re.sub(r'\(.*?\)|아파트|\s', '', str(s or '')).lower()
-    return re.sub(r'[^가-힣a-z0-9]', '', re.sub(r'제(?=\d)', '', s))
+def parts(s):
+    """단지 이름 → [(숫자를 뺀 이름, 차수·단지 번호들)]. 괄호 안 한글 이름은 다른 이름으로도 봄 ('삼익맨션(삼익가든)')"""
+    s = str(s or '')
+    out = []
+    for t in [re.sub(r'\(.*?\)', '', s), *[x for x in re.findall(r'\((.*?)\)', s) if re.search('[가-힣]{3}', x) and not re.search('주상복합|도시형|동$', x)]]:
+        t = re.sub(r'아파트|\s|제(?=\d)', '', re.sub(r'(\d+동[,~\-\s]*)+$', '', t)).lower()
+        n = {int(x) for x in re.findall(r'\d+', t)}
+        t = re.sub(r'[^가-힣a-z]', '', re.sub(r'\d+(차|단지)?', '', t))
+        if t: out.append((t, n))
+    return out
 
 
 def same(a, ya, b, yb):
-    """단지 이름 a(준공 ya) = b(준공 yb)? 준공연도 ±1년 + 이름이 비슷. 숫자(차수·단지)가 다르면 다른 단지"""
-    if ya and yb and abs(ya - yb) > 1: return False
-    x, y = key_name(a), key_name(b)
-    if not x or not y: return False
-    if x == y: return True
-    if re.findall(r'\d+', x) != re.findall(r'\d+', y): return False
-    return x in y or y in x or SequenceMatcher(None, x, y).ratio() >= .7
+    """단지 이름 a(준공 ya) = b(준공 yb)? 이름이 비슷하고, 차수가 겹치면 준공 ±2년, 한쪽만 차수가 있으면 준공연도가 같아야. 0 = 다름, 2 = 이름 같음, 1 = 비슷"""
+    d = abs(ya - yb) if ya and yb else 0
+    for x, m in parts(a):
+        for y, n in parts(b):
+            if m and n and not m & n: continue
+            if d > (2 if m & n else 0 if m or n else 1): continue
+            if x == y or sorted(x) == sorted(y): return 2
+            if x in y or y in x or SequenceMatcher(None, x, y).ratio() >= .7: return 1
+    return 0
 
 
 def read(folder, today=None):
@@ -48,9 +58,16 @@ def by_zone(C, R, Z):
     L = {}
     for no, r in R: L.setdefault(no, []).append(r)
     for z, cx in Z.items():
-        hit = {no: n for d, a, ya in cx for no, n, y in dong.get(str(d), []) if no in L and same(a, ya, n, y)}
+        hit = {}
+        for d, a, ya in cx:
+            if ya and ya >= NEW: continue  # 구역 경계 안에 이미 새로 지은 아파트
+            c = [(no, n) for no, n, y in dong.get(str(d), []) if no in L and same(a, ya, n, y)]
+            if len(c) > 1 and not parts(a)[0][1]:  # 차수 없는 이름에 1차·2차가 다 걸리면 가장 앞 차수
+                num = lambda x: min(parts(x[1])[0][1] or {0})
+                c = [x for x in c if num(x) == min(map(num, c))]
+            hit.update(c)
         v = sorted(([n, *r] for no, n in hit.items() for r in L[no]), key=lambda r: r[4])
-        if v: out[z] = v[:60]
+        if v: out[z] = v
     return out
 
 
