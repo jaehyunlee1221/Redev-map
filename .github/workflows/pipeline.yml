@@ -59,6 +59,9 @@ jobs:
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
+      - name: cleanup                       # 정비사업 정보몽땅의 공식 토지등소유자 수 (60일마다, 실패해도 계속)
+        continue-on-error: true
+        run: python -m pipeline.cleanup 20 2>&1 | tee cleanup.log; exit ${PIPESTATUS[0]}
       - name: save                          # 일부 실패해도 받은 건 보관 → 다음 실행에서 이어받음
         if: always()
         continue-on-error: true
@@ -85,6 +88,9 @@ jobs:
       - name: value                         # 완공 후 가치 (주변 신축 아파트 현재 시세) → 지도 팝업
         continue-on-error: true
         run: python -m pipeline.value 2>&1 | tee value.log; exit ${PIPESTATUS[0]}
+      - name: own                           # 구역별 토지등소유자 수 (공식 + 보정한 추정)
+        continue-on-error: true
+        run: python -m pipeline.own 2>&1 | tee own.log; exit ${PIPESTATUS[0]}
       - name: special                       # 역세권 장기전세·도심복합 판단 신호
         continue-on-error: true
         run: python -m pipeline.special 2>&1 | tee special.log; exit ${PIPESTATUS[0]}
@@ -125,7 +131,7 @@ jobs:
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'changes', 'check'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'cleanup', 'own', 'changes', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')

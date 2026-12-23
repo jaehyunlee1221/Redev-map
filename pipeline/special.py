@@ -64,6 +64,7 @@ def main():
     for f in json.loads((OUT / 'zonepoly.geojson').read_text(encoding='utf-8'))['features']:
         if 'zi' in f['properties']: polys.setdefault(f['properties']['zi'], (shape(f['geometry']), bool(f['properties'].get('approx'))))
     P, out, sp = Parcels(), {}, spans()
+    own = json.loads((OUT / 'zown.json').read_text(encoding='utf-8'))['z'] if (OUT / 'zown.json').exists() else {}
     for i, z in enumerate(zs):
         p = z['properties']
         if not kind(p) or p.get('si', -1) >= 8: continue
@@ -71,7 +72,8 @@ def main():
         g, rough = polys.get(i) or (circle(*xy, p.get('ba') or 15000), True)
         ps = P.inside(g)
         s = lambda k: sum(q.get(k, 0) or 0 for q in ps)
-        nb, ow = s('nb'), s('ol')
+        w = own.get(str(i), {})
+        nb, ow = s('nb'), w.get('o') or w.get('e') or s('ol')
         kx, ky = m_per_deg(xy[1])
         ha = (p.get('ba') or 0) / 1e4 or (round(g.area * kx * ky / 1e4, 2) if not rough else None)
         tot = p.get('pu') or p.get('bh')

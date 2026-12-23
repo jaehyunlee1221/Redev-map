@@ -667,3 +667,18 @@ def test_index(tmp_path, monkeypatch):
     f = index.build('rh')
     assert abs(f('11110', 202601) - 1.02 ** 10.5) < .04 and abs(f('11110', 202612) - 1) < .03 and f('99999', 202601) > 1.1
     assert index.build('rtms')('11110', 202601) == 1.0
+
+
+def test_cleanup_parse_attach(tmp_path, monkeypatch):
+    from pipeline import cleanup
+    pg = """<tr><td>1</td><td>용산구</td><td>재개발(주택정비형)</td><td>가1구역 재개발조합</td><td>가동 10-2</td><td>조합설립인가</td><td><a href="javascript:cafeOpenPopup('ga1');">x</a></td></tr>"""
+    assert cleanup.rows(pg) == [('ga1', '용산구', '재개발(주택정비형)', '가1구역 재개발조합', '가동 10-2', '조합설립인가')]
+    sm = '<tr><th>정비구역 면적(㎡)</th> <td>24,924.7</td><th>조합원 수</th><td>0명</td></tr><tr><th>토지등 소유자 수</th><td><ul><li>323명</li><li>*재건축의 경우 포함</li></ul></td></tr>'
+    assert cleanup.summary(sm) == dict(ow=323, ba=24924.7)
+    monkeypatch.setattr(cleanup, 'RAW', tmp_path)
+    (tmp_path / 'cleanup.json').write_text(__import__('json').dumps(dict(ga1=dict(d=1, gu='용산구', k='재개발(주택정비형)', n='x', a='가동 10-2', s='', ow=323, mb=300, ba=24924.7))), encoding='utf-8')
+    class L:
+        def split(self, gu, a): return gu, '1117010100', False, 10, 2
+    F = [dict(properties=dict(gu='용산구', a='가동 10-2', n='가1')), dict(properties=dict(gu='용산구', a='가동 10-2', n='가동 모아', c='모아타운'))]
+    cleanup.attach(F, L())
+    assert F[0]['properties']['ow'] == 323 and F[0]['properties']['ba'] == 24924.7 and 'ow' not in F[1]['properties']

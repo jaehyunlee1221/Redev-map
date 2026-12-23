@@ -4,6 +4,7 @@
   python -m pipeline.redev"""
 import os, re, json, sys, math, datetime
 import requests
+from shapely.prepared import prep
 from shapely.geometry import shape, mapping, Point
 from shapely.ops import unary_union
 from shapely import STRtree, set_precision
@@ -290,7 +291,7 @@ def fill_polys(polys, feats, ps, loc, areas, n0):
     of = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
     need = [i for i, f in enumerate(feats) if f['properties'].get('si', -1) < 7 and f['properties'].get('c') not in SMALL and f['properties'].get('loc') != '대략 위치'
             and (i not in of or any(of[i]['properties'].get(k) for k in ('sus', 'approx')))]
-    A = lambda i: feats[i]['properties'].get('ba') or (areas.get(norm(feats[i]['properties'].get('n'))) if i < n0 else None)
+    A = lambda i: feats[i]['properties'].get('ba') or (sane(areas.get(norm(feats[i]['properties'].get('n'))), feats[i]['properties']) if i < n0 else None)
     cnt, done = {}, set()
 
     def put(i, g, fs, cut=False):
@@ -343,10 +344,10 @@ def fit_blocks(polys, feats, loc, areas, n0):
     dp = OUT / 'dongs.geojson'
     near = Near(loc, [(f['properties']['c'], shape(f['geometry'])) for f in json.loads(dp.read_text(encoding='utf-8'))['features']]) if dp.exists() else None
     of = {f['properties']['zi']: f for f in polys if 'zi' in f['properties']}
-    todo, est = [], {}
+    todo, est, adj = [], {}, set()
     for i, f in enumerate(feats):
         pr = f['properties']
-        a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
+        a = pr.get('ba') or (sane(areas.get(norm(pr.get('n'))), pr) if i < n0 else None)
         hs = 0
         if not a and i not in of and (pr.get('bh') or 0) >= 100:  # 면적을 모르면 계획 세대수로 어림 (경계를 아는 구역의 세대당 구역 면적 중위)
             a = pr['bh'] * (45 if is_apt(pr) else 54 if '도시정비' in (pr.get('t') or '') else 60); hs = 1
@@ -359,11 +360,16 @@ def fit_blocks(polys, feats, loc, areas, n0):
         big = circle(*xy, max(a * 8, 40000), 8)
         # 모아타운·촉진지구처럼 구역을 품는 넓은 경계 안에 있으면 그 경계는 빼지 않음
         kn = [g for g in [solid[j] for j in tree.query(big, predicate='intersects')] + [g for g in extra if g.intersects(big)] if not g.contains(Point(xy))]
-        g = grow(xy, a, near(xy, a), kn, is_apt(pr), (of.get(i) or {}).pop('_in', None)) if near else None
+        old = of.get(i) or {}
+        its, lim, part = near(xy, a) if near else [], old.pop('_lim', None), old.pop('_in', None)
+        if lim is not None:
+            pl = prep(lim.buffer(1e-6)); its = [x for x in its if pl.contains(x[0].representative_point())]; kn = [g for g in kn if g.intersection(lim).area < .3 * g.area]
+        g = grow(xy, a, its, kn, is_apt(pr) and lim is None, part) if near else None
+        if lim is not None and g is not None: adj.add(i)
         n['필지' if g is not None else '원'] += 1
         if g is not None: extra.append(g)
         else: g = around(xy, a, solid) if pr.get('ds') in (0, 1) else circle(*xy, a, 8)
-        new = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1, **({'bk': 1} if g is (extra[-1] if extra else None) else {}), **({'hs': 1} if est[i] else {})})
+        new = dict(type='Feature', geometry=mapping(set_precision(g, 1e-6)), properties={**{k: pr[k] for k in ('n', 's', 'si', 'gu', 't', 'c') if k in pr}, 'zi': i, 'approx': 1, **({'bk': 1} if g is (extra[-1] if extra else None) else {}), **({'hs': 1} if est[i] else {}), **({'aj': 1} if i in adj else {})})
         if i in of: polys[next(k for k, f in enumerate(polys) if f is of[i])] = new
         else: polys.append(new)
     for f in polys: f.pop('_in', None)
@@ -384,8 +390,14 @@ def add_notices(feats, loc=None):
     print('고시문 사업성 추정 연결:', hit, flush=True)
 
 
+def sane(a, pr):
+    """고시 이력에서 온 면적이 계획 세대수와 말이 안 되면(ha당 60 미만·1,500 초과) 안 씀 → 면적 또는 None"""
+    return a if a and ((pr.get('bh') or 0) < 100 or 60 <= pr['bh'] / (a / 1e4) <= 1500) else None
+
+
 def check_polys(polys, feats, n0, areas):
-    """찾은 경계가 고시 면적과 크게 다르면(0.4배 미만·2.5배 초과) 같은 면적의 추정 원으로 바꾸고,
+    """찾은 경계가 고시 면적과 다르면(0.7배 미만·1.35배 초과) 필지를 다시 모아 면적을 맞추게 하고(fit_blocks),
+    옆에 붙은 옛 정비구역(이미 새 아파트)이 한 덩어리로 잡히는 일이 많음.
     고시 면적을 모르는데 계획 세대 밀도가 말이 안 되면(ha당 60 미만·1,500 초과) sus=1 '경계 의심' 표시 → 바꾼 이름 목록"""
     from .released import norm
     from .features import circle, m_per_deg
@@ -396,14 +408,14 @@ def check_polys(polys, feats, n0, areas):
         pr, g = feats[i]['properties'], shape(f['geometry'])
         kx, ky = m_per_deg(g.centroid.y)
         ar = g.area * kx * ky
-        a = pr.get('ba') or (areas.get(norm(pr.get('n'))) if i < n0 else None)
-        if a and not 0.4 <= ar / a <= 2.5:
-            if ar < a: f['_in'] = g  # 고시 경계의 일부만 있는 것 → 범위 추정 때 반드시 넣음
+        a = pr.get('ba') or (sane(areas.get(norm(pr.get('n'))), pr) if i < n0 else None)
+        if a and (pr.get('si', -1) < 7 or not 0.4 <= ar / a <= 2.5) and not 0.7 <= ar / a <= 1.35:
+            f['_in' if ar < a else '_lim'] = g  # 일부만 있으면 반드시 넣고, 너무 넓으면 그 안에서만 고름
             f['geometry'] = mapping(set_precision(circle(*feats[i]['geometry']['coordinates'], a, 8), 1e-6)); f['properties']['approx'] = 1
             fixed.append(f"{pr.get('n')} {ar / 1e4:.1f}→{a / 1e4:.1f}ha")
         elif not a and (pr.get('bh') or 0) >= 100 and not 60 <= pr['bh'] / (ar / 1e4) <= 1500:
             f['properties']['sus'] = 1; sus.append(f"{pr.get('n')} {ar / 1e4:.1f}ha {pr['bh']}세대")
-    print(f'경계 점검: 고시 면적과 달라 추정 원으로 바꿈 {len(fixed)}곳 {fixed[:20]} · 의심 표시 {len(sus)}곳 {sus[:20]}', flush=True)
+    print(f'경계 점검: 고시 면적과 달라 다시 맞춤 {len(fixed)}곳 {fixed[:20]} · 의심 표시 {len(sus)}곳 {sus[:20]}', flush=True)
     return fixed
 
 
@@ -541,6 +553,8 @@ def main():
         polys += pp
         print(f'  {KIND_LABEL[kd]} 경계 {len(pp)}개 (사업과 매칭 {len(rp)}개)', flush=True)
     from .features import circle, zone_areas as _za
+    from .cleanup import attach
+    attach(feats, loc)
     add_notices(feats, loc)
     fixed = check_polys(polys, feats, n0, _za())
     fill_polys(polys, feats, ps, loc, _za(), n0)
