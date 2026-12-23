@@ -350,6 +350,7 @@ def test_irr_size_gj():
     assert abs(irr([(0, -100), (2, 121)]) - 0.1) < 1e-6 and irr([(0, 5), (1, 5)]) is None
     f = flows(40000, 20000, 58300, 135000, 11.9)
     assert abs(sum(c for _, c in f) - (135000 - 40000 * 1.011 - 58300)) < 1e-6 and 0.06 < irr(f) < 0.08
+    assert 0.015 < irr(flows(40000, 20000, 58300, 135000, 11.9, .02)) - irr(f) < 0.05
     assert size_adj(2000, 50, .2) == 3 ** .2 and size_adj(None, 50, .2) == 1
     P = N(gh={'a': [100, 200]}, gy=[2014, 2017]); p = dict(p='a', gj=400)
     assert gj_at(P, p, 2015) == 100 and gj_at(P, p, 2017) == 200 and gj_at(P, p, 2010) == 100

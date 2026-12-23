@@ -313,9 +313,13 @@ def tax(pr):
     return pr * (.011 if pr <= 6e4 else .022 if pr <= 9e4 else .033)
 
 
-def flows(pr, js, share, val, yr):
-    """돈이 나가고 들어오는 시점: 매수(전세 끼면 차액, 취득세 포함) → 이주(입주 4년 전)에 전세금 반환 → 분담금 계약 10%(착공)·중도 60%·잔금 30%(입주) → 입주 때 신축 시세"""
-    return [(0, -(pr - (js or 0)) - tax(pr)), (max(yr - 4, 0), -(js or 0)), (max(yr - 3.5, 0), -share * .1), (max(yr - 1.75, 0), -share * .6), (yr, val - share * .3)]
+GR = .02  # 집값·공사비 연 상승률 (지도 기본 가정과 같게)
+
+
+def flows(pr, js, share, val, yr, g=0):
+    """돈이 나가고 들어오는 시점: 매수(전세 끼면 차액, 취득세 포함) → 이주(입주 4년 전)에 전세금 반환 → 분담금 계약 10%(착공)·중도 60%·잔금 30%(입주) → 입주 때 신축 시세. 분담금·시세는 해마다 g씩 오름, 전세금은 그대로"""
+    up, a, b = (lambda t: (1 + g) ** t), max(yr - 3.5, 0), max(yr - 1.75, 0)
+    return [(0, -(pr - (js or 0)) - tax(pr)), (max(yr - 4, 0), -(js or 0)), (a, -share * .1 * up(a)), (b, -share * .6 * up(b)), (yr, (val - share * .3) * up(yr))]
 
 
 def calc(b, v, u=84):
@@ -331,7 +335,7 @@ def calc(b, v, u=84):
     total = b['pr'] - right + sale + tax(b['pr'])
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,
-                gain=val - total, ann=irr(flows(b['pr'], b.get('js'), sale - right, val, yr)), yr=yr)
+                gain=val - total, ann=irr(flows(b['pr'], b.get('js'), sale - right, val, yr, GR)), yr=yr)
 
 
 def sanity(out, zs):
