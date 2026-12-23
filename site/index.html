@@ -456,6 +456,7 @@ const PY = m2 => (m2 / 3.3058).toFixed(1);  // ㎡ → 평
 const nowPr = t => t[14] || t[2];  // 구별 실거래 지수로 지금 시세에 맞춘 값
 function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how 계산 설명, ratio 비례율 } (만원)
   const of = Z[i].properties.of || {}, apt = ZI.z[i].k === 'apt', my = HP[hpKey(i, t)], hp = my || (apt && !of.kh ? null : t[12]), ratio = of.r ?? A.ratio;
+  const mv = Math.min(nowPr(t), t[18]?.[0] ?? Infinity);  // 지금 시세: 실거래 환산값과 호가 중간값 중 낮은 쪽 (매물 행은 addListings에서 이미 맞춤)
   let a = null, how = '', cap = false;
   if (!apt && t[15] && !my) {  // 재개발 구역 안 아파트
     const k = of.kh ?? A.kha, v = [[hp ? hp * k : null, `공시가격 ${eok(hp || 0)} × ${k}${of.kh ? '(이 구역 고시)' : ''}`], [t[16], `구역 밖 1km 안 비슷한 아파트 시세로 평가 (재개발 감정은 구역 안에 붙은 프리미엄을 뺌)`]].filter(x => x[0]).sort((x, y) => x[0] - y[0])[0];
@@ -463,14 +464,14 @@ function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how �
   } else if (hp) {
     const k = apt || t[15] ? of.kh ?? A.kha : of.kh ?? A.kh;
     a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t[13] ? `(${t[13]}년)` : ''} × ${k}${of.kh ? '(이 구역 고시)' : ''}`;
-  } else if (apt) { a = nowPr(t); how = `재건축 아파트는 시세로 평가 → 이 집 거래가(지금 시세 환산)${t[12] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}`; }
+  } else if (apt) { a = mv; how = `재건축 아파트는 시세로 평가 → ${t[17] || t[18] ? '비슷한 평형의 실거래·호가 중 낮은 쪽' : '이 집 거래가(지금 시세 환산)'}${t[12] && !t[17] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}`; }
   else if (t[4] && t[5]) {
     const age = t[11] ? new Date().getFullYear() - t[11] : 40, k = of.kl ?? A.land;
     a = t[4] * t[5] * k / 1e4 + t[3] * 1.25 * A.bld * Math.max(0.1, 1 - age / 50);
     how = `공시가격을 몰라 대지 ${PY(t[4])}평 × 공시지가 ${fmt(Math.round(t[5] * 3.3058 / 1e4))}만/평 × ${k}${of.kl ? '(이 구역 고시)' : ''} + 건물`;
   }
   if (a == null) return { appr: null, right: null, how: t[15] ? '비슷한 구역 밖 아파트가 부족 — 공시가격을 넣으면 계산' : '대지지분·공시지가 정보 없음', ratio };
-  if (!apt && !my && a > nowPr(t)) { a = nowPr(t); cap = true; how += ' → 실거래가를 넘어 실거래가로 제한'; }
+  if (!apt && !my && a > mv) { a = mv; cap = true; how += ' → 실거래가를 넘어 실거래가로 제한'; }
   return { appr: a, right: a * ratio / 100, how, ratio, cap };
 }
 function irr(cf) {  // [[연, 금액]] → 연 수익률 (pipeline/invest.py irr()와 같은 계산)
@@ -527,7 +528,11 @@ function addListings(i, v) {  // 매물 → 거래 행 모양으로 뒤에 붙�
   const near = L.filter(l => Math.abs(l[1] / rp[3] - 1) <= .2), M = near.length >= 3 ? near : L;  // 큰 평형일수록 ㎡당 값이 싸서 비슷한 평형끼리
   if (M.length >= 3) rp[18] = [Math.round(med(M.map(l => l[4] / l[1])) * rp[3] / 100) * 100, M.length];  // 대표 매물 값 = 지금 호가의 중간값
   b.ls = L.length;
-  L.forEach(l => { const s = l[1] / rp[3], x = c => rp[c] ? Math.round(rp[c] * s) : null; b.t.push([rp[0], 0, x(14), l[1], rp[4] ? rp[4] * s : null, rp[5], l[2], l[0], x(8), rp[9], 0, rp[11], x(12), rp[13], x(14), rp[15], x(16), l]); });
+  const mkt = l => {  // 이 매물의 시세: 비슷한 평형(±12%) 호가의 중간값. 대표 매물과 크기가 비슷하면 실거래 환산값과 비교해 낮은 쪽, 견줄 매물이 없으면 제 호가를 넘지 않게
+    const q = L.filter(o => Math.abs(o[1] / l[1] - 1) <= .12), v = q.length >= 3 ? med(q.map(o => o[4] / o[1])) * l[1] : l[4], d = rp[14] * l[1] / rp[3];
+    return Math.round(Math.abs(l[1] / rp[3] - 1) <= .2 || q.length < 3 ? Math.min(v, d) : v);
+  };
+  L.forEach(l => { const s = l[1] / rp[3], x = c => rp[c] ? Math.round(rp[c] * s) : null; b.t.push([rp[0], 0, x(14), l[1], rp[4] ? rp[4] * s : null, rp[5], l[2], l[0], x(8), rp[9], 0, rp[11], x(12), rp[13], mkt(l), rp[15], x(16), l]); });
 }
 const askOf = t => t[17]?.[4] ?? t[18]?.[0];  // 매물이면 그 호가, 대표 매물이면 호가 중간값
 function silvHtml(i) {  // 이 구역 입주권·분양권 실거래 (국토부, 최근 10건 중간값)
