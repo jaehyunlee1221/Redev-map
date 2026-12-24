@@ -146,6 +146,28 @@ def check_out(src, polys, now, num, n=4000):
             print(f'반경 {rad} 전용±{dex}: 덮는 비율 {len(e) / n:.0%} 편향 {statistics.median(e):+.1%} 중위 오차 {statistics.median(map(abs, e)):.1%}', flush=True)
 
 
+def villa_want():
+    """빌라 매물을 모을 법정동 목록 → site/data/villa_want.json (집 PC의 급매 봇이 읽음)
+    관리처분 전 재개발 구역이 걸친 동만. {법정동 10자리: {n 이름, z [구역 이름], b [서, 남, 동, 북] 구역들을 감싼 네모, p 1 = 재개발·역세권·도심복합이 있는 동(먼저), 2 = 가로주택·모아타운만}}"""
+    from shapely.geometry import shape
+    if not (OUT / 'dongs.geojson').exists() or not (OUT / 'zonepoly.geojson').exists(): return
+    P = [f['properties'] for f in json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']]
+    D = [(f['properties'], shape(f['geometry']).buffer(0)) for f in json.loads((OUT / 'dongs.geojson').read_text(encoding='utf-8'))['features']]
+    tr, W = STRtree([g for _, g in D]), {}
+    for f in json.loads((OUT / 'zonepoly.geojson').read_text(encoding='utf-8'))['features']:
+        p = P[f['properties']['zi']] if f['properties'].get('zi') is not None else None
+        if not p or (p.get('si') or 0) >= 5 or '재건축' in (p.get('t') or ''): continue
+        g = shape(f['geometry']).buffer(0)
+        for k in tr.query(g, predicate='intersects'):
+            if D[k][1].intersection(g).area < g.area * .1: continue
+            w = W.setdefault(D[k][0]['c'], dict(n=D[k][0]['n'], p=2, z=[], b=[999, 999, -999, -999]))
+            w['z'].append(p['n']); b = g.bounds
+            if p.get('c') not in ('가로주택', '소규모재건축', '소규모재개발', '자율주택', '모아타운'): w['p'] = 1
+            w['b'] = [round(x, 5) for x in (min(w['b'][0], b[0]), min(w['b'][1], b[1]), max(w['b'][2], b[2]), max(w['b'][3], b[3]))]
+    (OUT / 'villa_want.json').write_text(json.dumps(dict(sorted(W.items(), key=lambda x: x[1]['p'])), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    print(f'빌라 매물을 모을 동 {len(W)}곳 (먼저 {sum(w["p"] == 1 for w in W.values())}곳, 구역 {sum(len(w["z"]) for w in W.values())}곳)', flush=True)
+
+
 def sorted_first(zs):
     """공시가격을 먼저 받을 순서: 도심복합·역세권 장기전세 → 고시 있는 구역 → 이른 단계의 재개발 → 나머지. (구역 번호는 그대로)"""
     k = lambda t: (t[1]['properties'].get('c') not in ('도심복합', '역세권장기전세'), 'of' not in t[1]['properties'], t[1]['properties'].get('c') in SMALL, t[1]['properties'].get('si', -1))
@@ -249,6 +271,7 @@ def main():
         t0 = T[0] if reps else T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=sum(c for _, c, _ in G), nj=sum(c for _, _, c in G), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
                            pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
+    villa_want()
     (OUT / 'gongsi_want.json').write_text(json.dumps(list(want)), encoding='utf-8')  # PC(collect.bat)가 이 목록을 보고 공시가격을 받음
     out = {k: out[k] for k in sorted(out, key=int)}
     print(f"공시가격이 붙은 거래 {sum(bool(t[12]) for o in out.values() for t in o['t'])} / 거래 {sum(len(o['t']) for o in out.values())} (지번 {len(want)}곳)", flush=True)

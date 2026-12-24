@@ -711,3 +711,21 @@ def test_listings(tmp_path):
     assert [r[4] for r in out.pop('광진구|자양우성')] == [140000, 150000] and not out
     key = bytes(range(32)); d = base64.b64decode(li.seal(dict(a='가'), key))
     assert json.loads(gzip.decompress(AESGCM(key).decrypt(d[:12], d[12:], None))) == dict(a='가')
+
+
+def test_villa_listings(tmp_path):
+    """빌라 매물: 경계 안만, 중복은 싼 것만, 단독·사라진 매물 제외, 표가 없으면 None"""
+    import sqlite3, time
+    from shapely.geometry import box
+    from pipeline import listings as li
+    db = sqlite3.connect(tmp_path / 'deals.sqlite3'); db.execute('create table x (a)'); db.commit()
+    assert li.read_villa(tmp_path) is None
+    db.execute('create table villa (article_no, name, kind, lat, lng, area, land, floor, last_price, first_price, first_seen, last_seen, cuts, last_cut, gone, built)')
+    day = time.strftime('%Y-%m-%d')
+    def add(no, lat, lng, pr, kind='빌라', gone=None): db.execute('insert into villa values (?,?,?,?,?,45.2,null,"2/4",?,?,?,?,0,null,?,"19950301")', (no, '한양빌라', kind, lat, lng, pr, pr, day, day, gone))
+    add('1', 37.505, 127.005, 50000); add('2', 37.505, 127.005, 48000); add('3', 37.505, 127.005, 30000, '단독'); add('4', 37.505, 127.005, 20000, gone=day)
+    add('5', 37.52, 127.005, 40000); add('6', 37.50005, 127.005, 47000)
+    db.commit(); db.close()
+    V = li.read_villa(tmp_path)
+    out = li.villa_by_zone(V, [('광진구|가', box(127.0, 37.5, 127.01, 37.51), False)])
+    assert [(r[9], r[4], r[10], r[12]) for r in out['광진구|가']] == [('6', 47000, 1995, 1), ('2', 48000, 1995, 0)]

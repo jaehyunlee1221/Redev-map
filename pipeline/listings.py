@@ -4,7 +4,9 @@
   - 단지 ↔ 구역 연결: 지도가 만든 zinvest.json의 cx(구역 안 아파트의 법정동·이름·준공연도)와 이름·연도가 맞는 네이버 단지
   - 가지는 커밋 하나로 덮어써서 기록이 쌓이지 않음
   python -m pipeline.listings          (listings.bat / 예약 작업이 실행)
-  매물 한 줄: [단지, 전용㎡, 층, 동, 호가 만원, 처음 본 날, 처음 호가, 인하 횟수, 마지막 인하일, 매물 번호]"""
+  - 빌라: 봇 DB의 villa 표(규격은 VILLA)를 읽어 위치(위도·경도)가 구역 경계 안인 매물만. 표가 없으면 아파트만 올림
+  매물 한 줄: [단지, 전용㎡, 층, 동, 호가 만원, 처음 본 날, 처음 호가, 인하 횟수, 마지막 인하일, 매물 번호]
+  빌라는 뒤에 [준공연도, 대지지분㎡, 경계 근처면 1, 1(빌라 표시)]가 더 붙음"""
 import base64, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -49,6 +51,52 @@ def read(folder, today=None):
     R = db.execute('SELECT complex_no, area, floor, bldg, last_price, first_seen, first_price, cuts, last_cut, article_no FROM unit WHERE gone IS NULL AND last_seen >= ?', (since,)).fetchall()
     db.close()
     return C, [(str(r[0]), [r[1], r[2] or '', r[3] or '', r[4], r[5], r[6], r[7] or 0, r[8], str(r[9] or '')]) for r in R if r[4] and r[1]]
+
+
+# 봇의 villa 표 열 이름 → 여기서 쓰는 이름. 앞에 적힌 것이 규격, 뒤는 비슷한 이름도 받아줌
+VILLA = dict(article_no=['article_no'], name=['name', 'article_name'], kind=['kind', 'type'], lat=['lat'], lng=['lng', 'lon'], area=['area', 'exclusive'], land=['land', 'land_area'],
+             floor=['floor'], price=['last_price', 'price'], first_price=['first_price'], first_seen=['first_seen'], last_seen=['last_seen'], cuts=['cuts'], last_cut=['last_cut'], gone=['gone'], built=['built', 'approve'])
+
+
+def read_villa(folder, today=None):
+    """→ [{규격 이름: 값}] 최근 FRESH일 안에 본 빌라 매물. 표가 없으면 None"""
+    since = time.strftime('%Y-%m-%d', time.localtime((today or time.time()) - FRESH * 86400))
+    db = sqlite3.connect(f"{(Path(folder) / 'deals.sqlite3').resolve().as_uri()}?mode=ro", uri=True, timeout=60)
+    try:
+        have = {r[1] for r in db.execute('PRAGMA table_info(villa)')}
+        if not have: return None
+        col = {k: next((c for c in v if c in have), None) for k, v in VILLA.items()}
+        lack = [k for k in ('lat', 'lng', 'area', 'price', 'last_seen') if not col[k]]
+        if lack: print(f'빌라 표에 꼭 필요한 열이 없음: {lack}', flush=True); return []
+        ks = [k for k in col if col[k]]
+        q = f"SELECT {','.join(col[k] for k in ks)} FROM villa WHERE {col['last_seen']} >= ?" + (f" AND {col['gone']} IS NULL" if col['gone'] else '')
+        L = [dict(zip(ks, r)) for r in db.execute(q, (since,))]
+    finally: db.close()
+    num = lambda v: float(v) if str(v or '').replace('.', '', 1).isdigit() else 0
+    out = []
+    for r in L:
+        r.update({k: num(r.get(k)) for k in ('lat', 'lng', 'area', 'land', 'price')})
+        if '단독' in str(r.get('kind') or '') or not (r['lat'] and r['lng'] and r['area'] and r['price']): continue
+        out.append(r)
+    return out
+
+
+def villa_by_zone(V, polys, edge=20):
+    """polys [(구역 이름표, shapely 경위도 경계, 추정 경계인가)] → {이름표: 매물들(싼 순)}. 네이버 빌라 위치는 어림일 수 있어 경계에서 edge m 안쪽이면 표시. 같은 집을 여러 중개사가 올리면 가장 싼 것만"""
+    from shapely import STRtree, points
+    out, best = {}, {}
+    if not V or not polys: return out
+    for a, b in zip(*STRtree([p for _, p, _ in polys]).query(points([(r['lng'], r['lat']) for r in V]), predicate='within')):
+        r, (z, g, ap) = V[a], polys[b]
+        k = (z, round(r['lat'], 4), round(r['lng'], 4), round(r['area']), str(r.get('floor') or ''))
+        if k in best and best[k][4] <= r['price']: continue
+        near = ap or g.exterior.distance(points(r['lng'], r['lat'])) * 1e5 < edge if g.geom_type == 'Polygon' else 1  # 1도 ≈ 10만 m (어림)
+        p, y = round(r['price']), re.match(r'(19|20)\d\d', str(r.get('built') or ''))
+        best[k] = [str(r.get('name') or r.get('kind') or '빌라')[:20], round(r['area'], 2), str(r.get('floor') or ''), '', p, str(r.get('first_seen') or r['last_seen'])[:10], round(float(r.get('first_price') or p)),
+                   int(r.get('cuts') or 0), r.get('last_cut'), str(r.get('article_no') or ''), int(y[0]) if y else None, round(r['land'], 2) or None, int(bool(near)), 1]
+    for k, r in best.items(): out.setdefault(k[0], []).append(r)
+    for v in out.values(): v.sort(key=lambda r: r[4])
+    return out
 
 
 def by_zone(C, R, Z):
@@ -115,6 +163,15 @@ def main():
     Z = {f"{P[int(i)]['gu']}|{P[int(i)]['n']}": v['cx'] for i, v in zi['z'].items() if v.get('cx')}
     C, R = read(folder)
     out = by_zone(C, R, Z)
+    V = read_villa(folder)
+    if V:
+        from shapely.geometry import shape
+        zp = requests.get(SITE + 'data/zonepoly.geojson', timeout=120).json()['features']
+        pl = [(f"{P[f['properties']['zi']]['gu']}|{P[f['properties']['zi']]['n']}", shape(f['geometry']).buffer(0), bool(f['properties'].get('approx'))) for f in zp if f['properties'].get('zi') is not None]
+        vz = villa_by_zone(V, pl)
+        for z, v in vz.items(): out[z] = out.get(z, []) + v
+        print(f'빌라 매물 {len(V)}건 중 정비구역 안 {sum(map(len, vz.values()))}건 ({len(vz)}곳)', flush=True)
+    elif V is None: print('빌라 표(villa)가 아직 없음 → 아파트만', flush=True)
     key, new = get_key()
     upload(seal(dict(at=time.strftime('%Y-%m-%d %H:%M'), z=out), key))
     print(f'네이버 매물 {len(R)}건 중 정비구역 안 {sum(map(len, out.values()))}건 ({len(out)}/{len(Z)}곳) 올림', flush=True)

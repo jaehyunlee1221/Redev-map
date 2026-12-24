@@ -7,7 +7,8 @@ from collections import defaultdict
 import numpy as np
 from .common import RAW
 
-MONTHS, SHRINK = 36, 100  # 최근 몇 달, 이만큼 거래가 있어야 구 값과 서울 값을 반반
+MONTHS, SHRINK = 36, 10  # 최근 몇 달, 이만큼 거래가 있어야 구 값과 서울 값을 반반
+# SHRINK는 단지를 반으로 나눠 안 쓴 단지로 검증해 정함 (2026-12): 100이면 강남 +9%·서초 +7% 부풀고, 10이면 +3%·+2%. 3은 거래 적은 구가 불안정
 
 
 def rows(kind):
