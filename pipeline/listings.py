@@ -6,7 +6,7 @@
   python -m pipeline.listings          (listings.bat / 예약 작업이 실행)
   - 빌라: 봇의 villa.sqlite3를 읽어 위치(위도·경도)가 구역 경계 안인 매물만. 파일이 없으면 아파트만 올림
   매물 한 줄: [단지, 전용㎡, 층, 동, 호가 만원, 처음 본 날, 처음 호가, 인하 횟수, 마지막 인하일, 매물 번호]
-  빌라는 뒤에 [준공연도, 대지지분㎡, 경계 근처면 1, 1(빌라 표시), 낀 보증금 만원]이 더 붙음"""
+  빌라는 뒤에 [준공연도, 대지지분㎡, 경계 근처면 1, 1(빌라 표시), 낀 보증금 만원, 공시가격 만원, 공시연도, 대지지분이 대지권등록부 값이면 1]이 더 붙음"""
 import base64, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -62,7 +62,7 @@ def read_villa(folder, today=None):
     if not p.exists(): return None
     since = time.strftime('%Y-%m-%d', time.localtime((today or time.time()) - OLD * 86400))
     db = sqlite3.connect(f'{p.resolve().as_uri()}?mode=ro', uri=True, timeout=60); db.row_factory = sqlite3.Row
-    try: R = [dict(r) for r in db.execute('SELECT article_no, type, name, lat, lng, area, land, floor, bldg, built, price, first_price, cuts, last_cut, warranty, first_seen FROM villa WHERE gone IS NULL AND last_seen >= ?', (since,))]
+    try: R = [dict(r) for r in db.execute('SELECT article_no, type, name, dong_code, lat, lng, area, land, floor, bldg, built, price, first_price, cuts, last_cut, warranty, first_seen FROM villa WHERE gone IS NULL AND last_seen >= ?', (since,))]
     finally: db.close()
     return [r for r in R if r['lat'] and r['lng'] and r['area'] and r['price'] and '단독' not in (r['type'] or '')]
 
@@ -89,7 +89,7 @@ def villa_by_zone(V, polys, edge=.0002):
         land = r['land'] if r['land'] and r['land'] <= r['area'] * 1.2 else None  # 네이버 대지면적은 건물 전체 땅인 경우가 많아 지분처럼 보이는 값만
         near = ap or g.boundary.distance(points(r['lng'], r['lat'])) < edge
         out.setdefault(z, []).append([str(r['name'] or r['type'] or '빌라')[:20], round(r['area'], 2), fl, str(r['bldg'] or ''), r['price'], r['first_seen'], r['first_price'] or r['price'],
-                                      r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0])
+                                      r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0, None, None, 0])
     return out
 
 
@@ -155,6 +155,8 @@ def main():
     zi, zs = (requests.get(SITE + 'data/' + f, timeout=60).json() for f in ('zinvest.json', 'zones.geojson'))
     P = [f['properties'] for f in zs['features']]
     Z = {f"{P[int(i)]['gu']}|{P[int(i)]['n']}": v['cx'] for i, v in zi['z'].items() if v.get('cx')}
+    key, new = get_key()
+    send = lambda o: upload(seal(dict(at=time.strftime('%Y-%m-%d %H:%M'), z=o), key))
     C, R = read(folder)
     out = by_zone(C, R, Z)
     V = read_villa(folder)
@@ -164,10 +166,18 @@ def main():
         pl = [(f"{P[f['properties']['zi']]['gu']}|{P[f['properties']['zi']]['n']}", shape(f['geometry']).buffer(0), bool(f['properties'].get('approx'))) for f in zp if f['properties'].get('zi') is not None]
         vz = villa_by_zone(V, pl)
         for z, v in vz.items(): out[z] = out.get(z, []) + v
+        send(out)  # 먼저 올리고, 대지지분·공시가격은 받은 뒤 다시 올림
+        from .unit import enrich
+        inside = {r[9] for v in vz.values() for r in v}
+        try: E = enrich([r for r in V if str(r['article_no']) in inside])
+        except Exception as e: E = {}; print('빌라 상세를 못 붙임:', str(e)[:150], flush=True)
+        for v in vz.values():
+            for r in v:
+                e = E.get(r[9])
+                if e: r[11], r[15], r[16], r[17] = e[0] or r[11], e[1], e[2], int(bool(e[0]))
         print(f'빌라 매물 {len(V)}건 중 정비구역 안 {sum(map(len, vz.values()))}건 ({len(vz)}곳)', flush=True)
     elif V is None: print('빌라 기록(villa.sqlite3)이 아직 없음 → 아파트만', flush=True)
-    key, new = get_key()
-    upload(seal(dict(at=time.strftime('%Y-%m-%d %H:%M'), z=out), key))
+    send(out)
     print(f'네이버 매물 {len(R)}건 중 정비구역 안 {sum(map(len, out.values()))}건 ({len(out)}/{len(Z)}곳) 올림', flush=True)
     link = f"{SITE}#k={os.environ['LISTINGS_KEY']}"
     (ROOT / 'my_map_link.txt').write_text('휴대폰·PC 브라우저에서 이 주소를 한 번만 열면 매물이 보입니다. 남에게 보내지 마세요.\n' + link + '\n', encoding='utf-8')

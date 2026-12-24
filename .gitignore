@@ -4,5 +4,6 @@ __pycache__/
 .pytest_cache/
 .env
 my_map_link.txt
+data/listing_units.json.gz
 .venv/
 logs/

@@ -567,7 +567,7 @@ function addVillas(i, v) {  // 빌라 매물 → 거래 행. 네이버 목록에
     if (!p) return;
     const s = l[1] / p[3], q = l[4] / (p[14] * s); if (q < .4 || q > 3) return;  // 값이 말이 안 되면 지분 매물·오타로 봄
     const x = k => p[k] ? Math.round(p[k] * s) : null;
-    b.t.push([p[0], 0, x(14), l[1], l[11] || (p[4] ? p[4] * s : null), p[5], l[2], l[0], x(8), p[9], 0, l[10] || p[11], x(12), p[13], Math.min(x(14), l[4]), 0, x(16), [...l.slice(0, 15), l[11] ? 2 : same ? 1 : p === rep ? 0 : 3]]); c++;
+    b.t.push([p[0], 0, x(14), l[1], l[11] || (p[4] ? p[4] * s : null), p[5], l[2], l[0], x(8), p[9], 0, l[10] || p[11], l[15] || x(12), l[15] ? l[16] : p[13], Math.min(x(14), l[4]), 0, x(16), [...l.slice(0, 15), l[11] ? l[17] ? 4 : 2 : same ? 1 : p === rep ? 0 : 3]]); c++;
   });
   if (!c) return;
   b.ls = (b.ls || 0) + c;
@@ -611,7 +611,7 @@ function listMain(i) {  // 싼 순 5건 + 판단
   const e = x => (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x)));
   return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#ecfdf5;border-left:4px solid #059669;font-size:12px"><b>지금 나온 매물 ${L.length}건</b> <span style="color:#6b7280;font-size:11px">네이버 · ${LS.at} 기준 · 싼 순</span>
     ${L.slice(0, 5).map(([t, j]) => { const l = t[17], r = invest(i, j); return `<div style="padding:4px 0;border-top:1px solid #d1fae5"><a href="#" onclick="PICK[${i}]=[${j}];zonePopup(Z[${i}]);return false"><b>${eok(l[4])}</b></a> ${l[0]} 전용 ${l[1]}㎡ ${l[10] ? l[10] + '년 ' : ''}${l[3] ? String(l[3]).replace(/동$/, '') + '동 ' : ''}${l[2] ? l[2] + '층' : ''} <a href="https://fin.land.naver.com/articles/${encodeURIComponent(l[9])}" target="_blank" rel="noopener" style="font-size:11px">네이버</a>
-      <div style="color:#6b7280;font-size:11px">${l[4] < l[6] ? `처음보다 ${eok(l[6] - l[4])} 내림 · ` : ''}${l[5]}부터${r?.low ? ` · 보수적 안전마진 <b style="color:${r.low.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.low.gain)}</b>` : ''}${l[13] ? `<br>대지 ${t[4] ? (t[4] / 3.3058).toFixed(1) + '평' : '?'} (${['구역 평균으로 추정', '같은 건물 거래 기준', '매물에 적힌 값', '비슷한 연식·크기 거래로 추정'][l[15]]})${l[14] ? ` · 보증금 ${eok(l[14])} 낌` : ''}${l[12] ? ' · <span style="color:var(--bad)">경계 근처 — 구역 안인지 확인</span>' : ''}${isNew(i, t) ? ' · <span style="color:var(--bad)">권리산정기준일 뒤 신축일 수 있음 — 현금청산 확인</span>' : ''}` : ''}</div></div>`; }).join('')}
+      <div style="color:#6b7280;font-size:11px">${l[4] < l[6] ? `처음보다 ${eok(l[6] - l[4])} 내림 · ` : ''}${l[5]}부터${r?.low ? ` · 보수적 안전마진 <b style="color:${r.low.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.low.gain)}</b>` : ''}${l[13] ? `<br>대지 ${t[4] ? (t[4] / 3.3058).toFixed(1) + '평' : '?'} (${['구역 평균으로 추정', '같은 건물 거래 기준', '매물에 적힌 값', '비슷한 연식·크기 거래로 추정', '<b>대지권등록부 실제값</b>'][l[15]]})${l[14] ? ` · 보증금 ${eok(l[14])} 낌` : ''}${l[12] ? ' · <span style="color:var(--bad)">경계 근처 — 구역 안인지 확인</span>' : ''}${isNew(i, t) ? ' · <span style="color:var(--bad)">권리산정기준일 뒤 신축일 수 있음 — 현금청산 확인</span>' : ''}` : ''}</div></div>`; }).join('')}
     <div style="color:#9ca3af;font-size:10px">값을 누르면 그 매물로 계산합니다. 입주권이 나오는 물건인지, 전용면적·층은 중개사에 확인하세요.</div></div>`;
 }
 function invest(i, j, u) {

@@ -719,16 +719,28 @@ def test_villa_listings(tmp_path):
     from shapely.geometry import box
     from pipeline import listings as li
     assert li.read_villa(tmp_path) is None
-    cols = 'article_no type name lat lng area land floor bldg built price first_price cuts last_cut warranty first_seen last_seen gone'.split()
+    cols = 'article_no type name dong_code lat lng area land floor bldg built price first_price cuts last_cut warranty first_seen last_seen gone'.split()
     db = sqlite3.connect(tmp_path / 'villa.sqlite3'); db.execute(f'create table villa ({",".join(cols)})')
     day = time.strftime('%Y-%m-%d')
-    def add(no, lat, pr, fl='2/4', gone=None, land=380): db.execute(f'insert into villa values ({",".join("?" * 18)})', (no, '다세대', '한양빌라', lat, 127.005, 45.2, land, fl, '', '19950301', pr, pr, 0, None, None, day, day, gone))
+    def add(no, lat, pr, fl='2/4', gone=None, land=380): db.execute(f'insert into villa values ({",".join("?" * 19)})', (no, '다세대', '한양빌라', '1121510500', lat, 127.005, 45.2, land, fl, '', '19950301', pr, pr, 0, None, None, day, day, gone))
     add('1', 37.505, 50000); add('2', 37.505, 48000); add('3', 37.505, 47500, '저/4'); add('4', 37.505, 20000, gone=day)
     add('5', 37.52, 40000); add('6', 37.4999, 47000, land=30); add('7', 37.505, 52000, '4/4')
     db.commit(); db.close()
     out = li.villa_by_zone(li.read_villa(tmp_path), [('광진구|가', box(127.0, 37.5, 127.01, 37.51), False)])
     assert [(r[9], r[4], r[10], r[11], r[12]) for r in out['광진구|가']] == [('6', 47000, 1995, 30, 1), ('3', 47500, 1995, None, 0)]
     assert li.same_floor('4/5', '고/5') and not li.same_floor('3/5', '4/5') and not li.same_floor('저/5', '고/5')
+
+
+def test_unit():
+    """대지권등록부 + 공시가격 → 매물의 실제 대지지분. 층을 모르면 지분이 비슷할 때만"""
+    from pipeline.unit import share, units, pick
+    assert share('25.31/180.5') == 25.31 and share('180.5분의 25.31') == 25.31 and share('180.5/25') is None and share('') is None
+    pr = lambda h, f, a, v: dict(dongNm='동명칭없음', hoNm=h, floorNm=f, prvuseAr=a, pblntfPc=v, stdrYear='2026')
+    ld = lambda h, q: dict(buldDongNm='0000', buldHoNm=h, ldaQotaRate=q)
+    U = units([pr('101', '1', '45.2', '200000000'), pr('201', '2', '45.2', '210000000'), pr('301', '3', '45.2', '220000000'), pr('302', '3', '30.1', '150000000')],
+              [ld('0101', '25.0/150'), ld('0201', '25.5/150'), ld('0301', '33.0/150'), ld('0302', '1/8')])
+    assert pick(U, 45.2, '2/3') == (25.5, 21000, 2026) and pick(U, 45.2, '고/3') == (33.0, 22000, 2026)
+    assert pick(U, 45.2, '')[0] is None and pick(U, 30.0, '3/3') == (None, 15000, 2026) and pick(U, 80, '1/3') is None
 
 
 def test_delayed_transfer():
