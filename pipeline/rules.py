@@ -45,6 +45,17 @@ def blocked(p, sgg):
     return '재개발 관리처분인가 이후' if si >= 5 else None
 
 
+def delayed(p, today=None):
+    """재건축이 3년 넘게 늦어져 조합원 지위 양도 제한이 한시적으로 풀렸을 수 있는 구역이면 설명 (도시정비법 39조 2항 7호, 시행령 37조 3항)
+    ① 조합설립 3년이 지나도록 사업시행인가 신청이 없음 ② 사업시행인가 3년이 지나도록 착공 못 함. 둘 다 3년 이상 가진 매도인만. 신청일 자료는 없어 인가 여부로만 봄"""
+    if '재건축' not in (p.get('t') or '') or p.get('c') in SMALL: return None
+    t = str(today or date.today()); old, si = f'{int(t[:4]) - 3}{t[4:]}', p.get('si', -1)
+    jo, sa = str(p.get('jo') or ''), str(p.get('sa') or '')
+    if si in (2, 3) and len(jo) == 10 and jo < old and not sa: return f'조합설립({jo[:7]}) 뒤 3년이 지났고 사업시행인가 기록이 없음. 인가를 신청하기 전이면 3년 이상 가진 매도인의 집은 승계 가능'
+    if 4 <= si <= 6 and len(sa) == 10 and sa < old and not p.get('cs'): return f'사업시행인가({sa[:7]}) 뒤 3년이 지났고 착공 기록이 없음. 착공 전이면 3년 이상 가진 매도인의 집은 승계 가능'
+    return None
+
+
 def permit(p, sgg):
     """토지거래허가 → 실거주 의무로 전세를 끼고 사기 어려우면 사유"""
     if is_apt(p) and any(str(sgg).startswith(str(x)) for x in REG['apt_permit']): return f"아파트 토지거래허가구역 (~{REG['apt_permit_until']})"
@@ -77,7 +88,10 @@ def caution(p):
 
 
 def mark(p, sgg):
-    """구역 속성에 bx·pm·ry를 새로 적음"""
-    for k, v in dict(bx=blocked(p, sgg), pm=permit(p, sgg), ry=rights_year(p), cv=caution(p)).items():
+    """구역 속성에 bx·pm·ry를 새로 적음 (bxe = 매수 제한이지만 3년 지연 예외로 풀렸을 수 있음)"""
+    for g, n, s, si, k, d in REG.get('stage_fix') or []:
+        if p.get('gu') == g and p.get('n') == n and p.get('si', -1) < si: p.update({'s': s, 'si': si, k: d})
+    bx = blocked(p, sgg)
+    for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), cv=caution(p)).items():
         if v: p[k] = v
         else: p.pop(k, None)

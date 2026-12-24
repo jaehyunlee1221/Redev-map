@@ -714,18 +714,27 @@ def test_listings(tmp_path):
 
 
 def test_villa_listings(tmp_path):
-    """빌라 매물: 경계 안만, 중복은 싼 것만, 단독·사라진 매물 제외, 표가 없으면 None"""
+    """빌라 매물: 경계 안(20m 밖까지 표시하고 포함), 같은 집은 싼 것만, 사라진 매물 제외, 건물 전체 땅은 지분으로 안 씀"""
     import sqlite3, time
     from shapely.geometry import box
     from pipeline import listings as li
-    db = sqlite3.connect(tmp_path / 'deals.sqlite3'); db.execute('create table x (a)'); db.commit()
     assert li.read_villa(tmp_path) is None
-    db.execute('create table villa (article_no, name, kind, lat, lng, area, land, floor, last_price, first_price, first_seen, last_seen, cuts, last_cut, gone, built)')
+    cols = 'article_no type name lat lng area land floor bldg built price first_price cuts last_cut warranty first_seen last_seen gone'.split()
+    db = sqlite3.connect(tmp_path / 'villa.sqlite3'); db.execute(f'create table villa ({",".join(cols)})')
     day = time.strftime('%Y-%m-%d')
-    def add(no, lat, lng, pr, kind='빌라', gone=None): db.execute('insert into villa values (?,?,?,?,?,45.2,null,"2/4",?,?,?,?,0,null,?,"19950301")', (no, '한양빌라', kind, lat, lng, pr, pr, day, day, gone))
-    add('1', 37.505, 127.005, 50000); add('2', 37.505, 127.005, 48000); add('3', 37.505, 127.005, 30000, '단독'); add('4', 37.505, 127.005, 20000, gone=day)
-    add('5', 37.52, 127.005, 40000); add('6', 37.50005, 127.005, 47000)
+    def add(no, lat, pr, fl='2/4', gone=None, land=380): db.execute(f'insert into villa values ({",".join("?" * 18)})', (no, '다세대', '한양빌라', lat, 127.005, 45.2, land, fl, '', '19950301', pr, pr, 0, None, None, day, day, gone))
+    add('1', 37.505, 50000); add('2', 37.505, 48000); add('3', 37.505, 47500, '저/4'); add('4', 37.505, 20000, gone=day)
+    add('5', 37.52, 40000); add('6', 37.4999, 47000, land=30); add('7', 37.505, 52000, '4/4')
     db.commit(); db.close()
-    V = li.read_villa(tmp_path)
-    out = li.villa_by_zone(V, [('광진구|가', box(127.0, 37.5, 127.01, 37.51), False)])
-    assert [(r[9], r[4], r[10], r[12]) for r in out['광진구|가']] == [('6', 47000, 1995, 1), ('2', 48000, 1995, 0)]
+    out = li.villa_by_zone(li.read_villa(tmp_path), [('광진구|가', box(127.0, 37.5, 127.01, 37.51), False)])
+    assert [(r[9], r[4], r[10], r[11], r[12]) for r in out['광진구|가']] == [('6', 47000, 1995, 30, 1), ('3', 47500, 1995, None, 0)]
+    assert li.same_floor('4/5', '고/5') and not li.same_floor('3/5', '4/5') and not li.same_floor('저/5', '고/5')
+
+
+def test_delayed_transfer():
+    """재건축 3년 지연 예외: 조합설립 뒤 인가 없음 / 인가 뒤 착공 없음. 재개발·3년 안 된 곳은 아님"""
+    from pipeline.rules import delayed
+    t = '2026-12-24'
+    z = lambda **k: dict(dict(t='공동주택재건축', si=2), **k)
+    assert delayed(z(jo='2021-04-12'), t) and not delayed(z(jo='2024-04-12'), t) and not delayed(z(jo='2013-12-19', si=4, sa='2026-07-01'), t)
+    assert delayed(z(jo='2015-01-01', si=5, sa='2023-10-12'), t) and not delayed(z(si=6, sa='2020-01-01', cs='2025-01-01'), t) and not delayed(z(t='주택재개발', jo='2015-01-01'), t)
