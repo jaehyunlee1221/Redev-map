@@ -731,6 +731,13 @@ def test_villa_listings(tmp_path):
     assert li.same_floor('4/5', '고/5') and not li.same_floor('3/5', '4/5') and not li.same_floor('저/5', '고/5')
 
 
+def test_ned_rows():
+    from pipeline.fetch import body, rows_of
+    f = lambda j: rows_of(body(j))
+    assert f({'x': {'field': [1], 'totalCount': '1'}}) == [1] and f({'ldaregVOList': {'ldaregVOList': [{'a': 1}], 'totalCount': '1'}}) == [{'a': 1}]
+    assert f({'ldaregVOList': {'ldaregVOList': {'a': 1}, 'totalCount': '1'}}) == [{'a': 1}] and f({'x': {'totalCount': '0', 'resultCode': ''}}) == []
+
+
 def test_unit():
     """대지권등록부 + 공시가격 → 매물의 실제 대지지분. 층을 모르면 지분이 비슷할 때만"""
     from pipeline.unit import share, units, pick

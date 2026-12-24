@@ -12,7 +12,7 @@ from .common import ROOT, SEED
 from .gongsi import API as GONGSI, floor, num
 
 LDA = 'https://api.vworld.kr/ned/data/ldaregList'
-CACHE, DAYS, EMPTY = ROOT / 'data' / 'listing_units.json.gz', 200, 30
+CACHE, DAYS, EMPTY, VER = ROOT / 'data' / 'listing_units.json.gz', 200, 30, 2  # VER이 다른 저장값은 다시 받음 (1은 대지지분을 못 읽던 때)
 
 
 def share(v):
@@ -79,10 +79,10 @@ def parcels(V, near=1.5e-4):
     return out
 
 
-def enrich(V, minutes=12):
+def enrich(V, minutes=40):
     """→ {매물 번호: (대지지분, 공시가격, 연도)}. 못 받은 지번은 다음 실행에 이어서"""
     from .fetch import get, ned, Stop
-    have = json.loads(gzip.open(CACHE).read()) if CACHE.exists() else {}
+    have = {k: v for k, v in (json.loads(gzip.open(CACHE).read()) if CACHE.exists() else {}).items() if v.get('v') == VER or not v['u']}
     where, now, until, st, err, stop, lock = parcels(V), time.time(), time.time() + minutes * 60, Counter(), Counter(), [], threading.Lock()
     fresh = lambda k: k in have and now - have[k]['d'] < (DAYS if have[k]['u'] else EMPTY) * 86400
     y = time.localtime().tm_year
@@ -94,7 +94,7 @@ def enrich(V, minutes=12):
         lda = ned(k, LDA) if price else []
         u = units(price, lda)
         with lock:
-            have[k] = dict(d=int(time.time()), u=u); st['지번'] += 1; st['공시가격 있음'] += bool(u); st['대지권 있음'] += any(x[4] for x in u)
+            have[k] = dict(d=int(time.time()), u=u, v=VER); st['지번'] += 1; st['공시가격 있음'] += bool(u); st['대지권 있음'] += any(x[4] for x in u)
             if lda and st['예시'] < 2: st['예시'] += 1; print('  대지권 예시', {a: b for a, b in lda[0].items() if a.startswith(('buld', 'lda'))}, '→', u[:1], flush=True)
         return u
 

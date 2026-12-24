@@ -61,12 +61,18 @@ def body(j):  # NED 응답의 본문 ({possessions|landUses|...: {field, totalCo
     return next((v for v in j.values() if isinstance(v, dict) and ('field' in v or 'totalCount' in v)), j)
 
 
+def rows_of(j):  # 목록은 보통 field, 대지권등록부처럼 같은 이름(…VOList)이 한 겹 더 있는 자료도 있음
+    v = j.get('field') or next((v for k, v in j.items() if isinstance(v, (list, dict)) and 'list' in k.lower()), None) or []
+    return [v] if isinstance(v, dict) else v
+
+
 def ned(pnu, url=NED, **extra):  # 토지소유정보·토지이용계획·공시지가 (PNU 앞자리로 조회)
     out, page = [], 1
     while True:
         j = body(get(url, key=VK, domain=DOM, pnu=pnu, format='json', numOfRows=1000, pageNo=page, **extra))
         if 'field' not in j and 'totalCount' not in j: limit(j); raise RuntimeError(f'{url.rsplit("/", 1)[-1]} {pnu}: {str(j)[:300]}')
-        rows = j.get('field') or []
+        rows = rows_of(j)
+        if not rows and page == 1 and int(j.get('totalCount') or 0): raise RuntimeError(f'{url.rsplit("/", 1)[-1]} {pnu}: 목록을 못 읽음 {str(j)[:300]}')
         out += rows
         if not rows or len(out) >= int(j['totalCount']): return out  # 페이지당 건수가 요청보다 적어도 끝까지
         page += 1
