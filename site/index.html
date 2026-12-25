@@ -442,7 +442,7 @@ function noticeHtml(p) {  // 도심복합: 고시·공고 이력 (번호를 확�
 // 권리가액: 서울시 정비계획 고시문(data/notices.json)의 종전자산 추정 방식을 따름 — pipeline/invest.py appraise()와 같은 계산
 //   재개발 구역 안 아파트 = 공시가격 × 보정률, 구역 밖 비슷한 아파트 시세 중 낮은 쪽 (개발이익을 빼고 평가하므로)
 //   빌라 = 공동주택 공시가격 × 보정률(고시 1.65~2.5) · 공시가격을 모르면 대지지분 × 공시지가 × 보정률(2.0~2.4) + 건물 / 재건축 아파트 = 시세 (공시가격을 넣으면 × 1.46)
-const ADEF = { land: 2.1, kh: 2, kha: 1.46, bld: 220, ratio: 100, mem: 60, mema: 73, gr: 2, coc: 5 };  // gr 집값·공사비 연 상승률(한국은행 물가 목표), coc 비교 기준 수익률(2026-10 은행 주담대 평균 4.98%)
+const ADEF = { land: 2.1, kh: 2, kha: 1.46, bld: 220, ratio: 100, mem: 60, mema: 71, gr: 2, coc: 5 };  // gr 집값·공사비 연 상승률(한국은행 물가 목표), coc 비교 기준 수익률(2026-10 은행 주담대 평균 4.98%)
 function assume() { try { return { ...ADEF, ...JSON.parse(localStorage.getItem('assume2') || '{}') }; } catch (e) { return { ...ADEF }; } }
 const HP = (() => { try { return JSON.parse(localStorage.getItem('gongsi') || '{}'); } catch (e) { return {}; } })();  // 직접 넣은 공시가격 {거래: 만원}
 const hpKey = (i, t) => [Z[i].properties.gu, Z[i].properties.n, t[7], t[6], t[3]].join('|');
@@ -565,7 +565,7 @@ function checkHtml(i, r) {
     ['zone', `<b>지번이 구역 안인지</b> — ${a('https://www.eum.go.kr', '토지이음')}에서 지번을 넣어 정비구역 표시 확인${rough ? ' <b style="color:var(--bad)">(이 구역은 경계가 추정이라 꼭)</b>' : ''}`],
     ['reg', `<b>등기부등본</b> — 소유자, 대지권이 있는지, 근저당·가압류·신탁 (${a('https://www.iros.go.kr', '인터넷등기소')})`],
     ['bld', `<b>건축물대장</b> — 위반건축물 표시, 용도가 주택인지(상가를 고친 '근생빌라'는 분양 자격이 달라짐) (${a('https://www.gov.kr', '정부24')})`],
-    !apt && ['ry', `<b>권리산정기준일${p.ry ? ` ${p.ry}년` : ''}</b> — 그날 뒤에 새로 지었거나 쪼갠 집이면 현금청산${p.ry ? '' : ' (이 구역 날짜는 자료에 없음 → 구청에 확인)'}`],
+    !apt && ['ry', `<b>권리산정기준일${p.ryd ? ` ${p.ryd}` : ''}</b> — 그날 뒤에 새로 지었거나 쪼갠 집이면 현금청산${p.ryd ? '' : ` (이 구역 날짜는 자료에 없음${p.ry ? `, 지도는 ${p.ry}년으로 추정` : ''} → 구청 고시로 확인)`}`],
     p.bx && apt && ['ex', p.bxe ? '<b>3년 지연 예외</b> — 매도인이 3년 넘게 가졌는지(등기부), 사업시행인가 신청·착공 전인지 조합에 확인' : '<b>매도인 예외 조건</b> — 10년 보유(등기부)·5년 거주(주민등록초본)·1세대 1주택, 공동명의면 전원'],
     p.c === '도심복합' && ['ds', '<b>공공 도심복합 자격</b> — 기준일 뒤에 사면 무주택자 등 조건을 갖춘 경우만 → 사업 시행자(LH·SH)에 확인'],
     p.pm && ['pm', '<b>토지거래허가</b> — 허가를 받기 전 계약은 효력이 없음. 실거주 의무 기간 확인'],
@@ -728,7 +728,8 @@ function invest(i, j, u) {
   const auto = right == null ? (b.ex >= 50 ? 84 : 59) : rs.length >= 2 ? (right > rmed ? 84 : 59) : (b.ex >= 50 ? 84 : 59);
   u = u ?? PICK[i]?.[1] ?? auto;
   const val = newVal(i, u);                              // 주변 신축 같은 평형 시세
-  const mem = b.k === 'apt' ? A.mema : A.mem, sale = of['s' + u] || val / (v.sm || 1) * mem / 100;  // 소단지는 시세만 낮고 짓는 값은 비슷하므로 할인 전 시세에 비율을 곱함  // 조합원 분양가 (고시된 추정액 우선)
+  const mem = b.k === 'apt' ? A.mema : A.mem, sale = of['s' + u] || val / (v.sm || 1) * mem / 100 * (u === 84 ? 1.1 : 1);  // 84㎡는 시세 대비 비율이 59㎡보다 높음 (추정분담금이 고시된 13곳 모두, 중간값 1.1배)
+  //  // 소단지는 시세만 낮고 짓는 값은 비슷하므로 할인 전 시세에 비율을 곱함  // 조합원 분양가 (고시된 추정액 우선)
   const prem = right != null ? b.pr - right : null;                // 프리미엄
   const share = right != null ? sale - right : null;               // 추가분담금 (−면 환급)
   const rb = b.k === 'apt' && /재건축/.test((Z[i].properties.t || '') + (Z[i].properties.c || '')), base = rb ? b.now : null;  // 초과이익 부담금은 재건축만 (재개발·가로주택 없음)

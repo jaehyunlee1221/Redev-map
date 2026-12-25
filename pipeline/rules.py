@@ -69,10 +69,17 @@ def permit(p, sgg):
     if pub: return '공공재개발은 대부분 토지거래허가구역'
     return '신통기획 대상지는 대부분 토지거래허가구역' if st else None
 
+def rights_date(p):
+    """공고로 확인한 권리산정기준일 (config rights_dates) → 'YYYY-MM-DD' 또는 None"""
+    return next((d for d, L in (REG.get('rights_dates') or {}).items() if [p.get('gu'), p.get('n')] in L), None)
+
+
 def rights_year(p):
     """권리산정기준일 근사 연도: 이 해부터 준공된 신축 빌라는 분양권이 없을 수 있음 (실제 기준일은 구역마다 고시 → 확인 필요).
     구역지정일이 있으면 그 해, 후보지·소규모는 config 기본값. 아파트 재건축은 해당 없음"""
     if is_apt(p): return None
+    d = rights_date(p)
+    if d: return int(d[:4]) + (d[5:7] == '12')  # 준공 연도로만 거르므로, 12월이면 다음 해 준공부터
     base = REG['rights_shift_year' if is_shift(p) else 'rights_default_year']
     return min(int(p['zd'][:4]), base) if p.get('zd') and p.get('c') not in SMALL else base
 
@@ -100,6 +107,6 @@ def mark(p, sgg):
     for g, n, s, si, k, d in REG.get('stage_fix') or []:
         if p.get('gu') == g and p.get('n') == n and p.get('si', -1) < si: p.update({'s': s, 'si': si, k: d})
     bx = blocked(p, sgg)
-    for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), cv=caution(p)).items():
+    for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), ryd=rights_date(p), cv=caution(p)).items():
         if v: p[k] = v
         else: p.pop(k, None)

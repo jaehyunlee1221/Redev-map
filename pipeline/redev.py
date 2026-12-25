@@ -53,6 +53,9 @@ def num(v):
     return int(v) if v else None
 
 
+HDONG = {'중계본동': '중계동', '망우본동': '망우동', '청구동': '신당동', '미성동': '신림동', '조원동': '신림동', '보라매동': '봉천동'}  # 서울시 통계에 행정동으로 적힌 곳 → 법정동
+
+
 class Locator:
     """동 이름·지번 → 필지 대표점. dongs.geojson(빌드 결과)의 동 이름과 필지 파일을 씀"""
     def __init__(self):
@@ -81,8 +84,10 @@ class Locator:
         gu = next((g for g in self.gus if s.startswith(g)), None)
         if gu: s = s[len(gu):]
         gu = gu or district
+        for a, b in HDONG.items():  # 행정동 이름으로 적힌 주소
+            if s.startswith(a): s = b + s[len(a):]; break
         names = [d for g, d in self.dong if g == gu] if gu else [d for _, d in self.dong]
-        heads = [s, re.sub(r'^([가-힣]+?)(\d+)가[\d,·.]*동', r'\1동\2가', s), re.sub(r'^([가-힣]+?)[\d,·.]+동', r'\1동', s)]
+        heads = [s, re.sub(r'^([가-힣]+?)(\d+)가[\d,·.]*동', r'\1동\2가', s), re.sub(r'^([가-힣]+?)[\d,·.]+동', r'\1동', s), re.sub(r'^([가-힣]+?)(산?\d)', r'\1동\2', s)]  # 마지막은 '서소문58-7'처럼 '동'이 빠진 주소
         for h in heads:
             nm = max((n for n in names if h.startswith(n)), key=len, default=None)
             if nm:
@@ -525,6 +530,8 @@ def main():
             print('RAWDUMP', base64.b64encode(gzip.compress(json.dumps(rows, ensure_ascii=False).encode())).decode(), flush=True)
     loc = Locator()
     feats = [z for z in (zone(r, loc) for r in rows) if z]
+    lost = [f"{r.get('DISTRICT')} {r.get('ZONE_NM')} ({r.get('JIBUN_ADDR')})" for r in rows if not loc.find((r.get('DISTRICT') or '').strip(), r.get('JIBUN_ADDR'))[0]]
+    print(f'서울시 통계 {len(rows)}곳 중 위치를 못 찾아 지도에서 빠진 곳 {len(lost)}: {lost}', flush=True)
     n0 = len(feats)  # 앞쪽 n0개 = 서울시 정비사업 통계 (모델·구역 변수는 이것만), 뒤 = 서울플랜+ 추가 사업 (c 속성)
     OUT.mkdir(parents=True, exist_ok=True)
     from .released import fetch
@@ -532,6 +539,8 @@ def main():
     for sv in ('upisRebuild', 'upisNewtown'): fetch(sv)  # 구역 고시 면적 (경계 보정용)
     prog = plus_programs(loc, feats)
     feats += prog
+    from .cleanup import sintong
+    feats += sintong(feats, loc)
     ps = lu_parcels(loc)
     print('토지이용계획 경계 필지:', {k: len(v) for k, v in ps.items()}, flush=True)
     polys, rep = zone_polys(feats[:n0], ps.get('정비', []), zone_areas())

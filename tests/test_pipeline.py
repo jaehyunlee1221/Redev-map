@@ -308,6 +308,33 @@ def test_rules():
     assert not permit(z('주택정비형 재개발'), '11650') and not permit(z('단독주택재건축'), '11650')
 
 
+def test_rights_dates():
+    from pipeline.rules import rights_year, rights_date
+    z = lambda g, n, **k: dict(gu=g, n=n, t='주택정비형 재개발', si=2, **k)
+    assert rights_year(z('영등포구', '신길1', zd='2007-11-29')) == 2020 and rights_date(z('영등포구', '신길1')) == '2020-09-21'
+    assert rights_year(z('양천구', '신월5동77번지일대')) == 2022 and rights_year(z('강서구', '방화2')) == 2021
+    assert rights_date(z('강서구', '없는곳')) is None and rights_year(z('강서구', '없는곳')) == 2022
+
+
+def test_sintong_rows(tmp_path, monkeypatch):
+    """공식 신통기획 현황표 → 이미 있는 곳(지번·면적)은 빼고 새 후보지만"""
+    import json
+    from pipeline import cleanup
+    pg = '<tr><td>1</td><td>중랑구</td><td>면목7</td><td>58,401</td><td>1,447</td><td>시행자지정(조합)</td><td>2024-01-11</td></tr>' \
+         '<tr><td>2</td><td>용산구</td><td>이태원동 730</td><td>44,035</td><td>신통착수</td><td>-</td></tr><tr><td>3</td><td>마포구</td><td>합정동 444-12일대</td><td>40,736</td><td>후보지선정</td><td>-</td></tr>'
+    L = cleanup.plan_rows(pg)
+    assert L[0] == ('중랑구', '면목7', 58401.0, '시행자지정(조합)') and L[1][3] == '신통착수'
+    monkeypatch.setattr(cleanup, 'RAW', tmp_path); (tmp_path / 'sintong.json').write_text(json.dumps(L))
+    import requests
+    def no(*a, **k): raise OSError('x')
+    monkeypatch.setattr(requests, 'get', no)
+    class Loc:
+        def find(self, g, a): return [127.0 if '이태원' in a else 126.9, 37.5], '정확'
+    old = dict(geometry=dict(coordinates=[127.003, 37.5]), properties=dict(n='이태원 새구역', gu='용산구', ba=44035))
+    N = cleanup.sintong([old], Loc())
+    assert [f['properties']['n'] for f in N] == ['합정동 444-12 일대'] and N[0]['properties']['s'] == '대상지선정' and N[0]['properties']['ba'] == 40736
+
+
 def test_market_collect(tmp_path, monkeypatch):
     """모든 구의 최근 달부터, 받은 달은 건너뛰고, 한도 오류면 멈춤"""
     import time

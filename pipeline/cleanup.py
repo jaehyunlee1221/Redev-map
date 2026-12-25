@@ -30,6 +30,49 @@ def summary(page):
     return {k: v for k, v in o.items() if v}
 
 
+def plan_rows(page):
+    """신속통합기획 추진현황 표 → [(구, 구역명, 면적㎡, 단계)]"""
+    out = []
+    for tr in re.findall(r'<tr[^>]*>(.*?)</tr>', page, re.S):
+        td = [txt(t) for t in re.findall(r'<td[^>]*>(.*?)</td>', tr, re.S)]
+        if len(td) >= 5 and td[0].isdigit() and re.fullmatch(r'[가-힣]{1,3}구', td[1]) and num(td[3]):
+            st = next((t for t in td[4:] if re.search('[가-힣]', t) and num(t) < 1000), '')
+            out.append((td[1], td[2], num(td[3]), st))
+    return out
+
+
+def sintong(feats, loc):
+    """정보몽땅 '신속통합기획 추진현황'에는 있는데 서울시 통계·서울플랜+에 아직 없는 후보지 → 새 구역 점 (c=신통기획). 못 받으면 지난번 것, 그것도 없으면 data/seed/sintong.json"""
+    from .common import SEED
+    p, L = RAW / 'sintong.json', []
+    try:
+        import requests
+        r = requests.get(BASE + '/cleanup/view/publicIntgrPlanSttn.do', timeout=40, headers={'User-Agent': 'Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'})
+        r.raise_for_status(); r.encoding = 'utf-8'; L = plan_rows(r.text)
+        if len(L) >= 80: p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(L, ensure_ascii=False), encoding='utf-8')
+    except Exception as e: print(f'신속통합기획 현황 받기 실패: {type(e).__name__} {str(e)[:100]}', flush=True)
+    src = f'이번에 {len(L)}곳'
+    if len(L) < 80:
+        q = p if p.exists() else SEED / 'sintong.json'
+        L, src = (json.loads(q.read_text(encoding='utf-8')) if q.exists() else []), f'{src} → 저장본({q.name}) 사용'
+    big = [f for f in feats if f['properties'].get('c') in (None, '신통기획', '정비사업')]
+    new, lost = [], []
+    for gu, nm, ba, st in L:
+        m = re.search(r'([가-힣]+\d*(?:동|가)(?:\d가)?)\s*(\d+(?:-\d+)?)', nm)
+        if not m: continue  # '면목8'처럼 구역 번호만 있는 곳은 이미 통계에 있음
+        a = f'{m[1]} {m[2]}'
+        xy, how = loc.find(gu, a)
+        if not xy: lost.append(f'{gu} {nm}'); continue
+        def same(f):
+            q = f['properties']; x, y = f['geometry']['coordinates']; d = ((x - xy[0]) * 88300) ** 2 + ((y - xy[1]) * 110540) ** 2
+            return d < 60 ** 2 or (d < 700 ** 2 and q.get('ba') and abs(q['ba'] / ba - 1) < .02) or (q.get('gu') == gu and re.search(rf'(?<![\d-]){re.escape(m[2])}(?![\d-])', f"{q.get('a') or ''} {q['n']}") and d < 700 ** 2)
+        if any(same(f) for f in big + new): continue
+        new.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties=dict(
+            n=f'{a} 일대', gu=gu, c='신통기획', t='신속통합기획', s='대상지선정' if '선정' in st or not st else f'기획 중({st})', si=-1, a=a, loc=how, ba=round(ba))))
+    print(f"신속통합기획 현황 {src} → 지도에 없던 후보지 {len(new)}곳 추가: {[f['properties']['n'] for f in new]} · 위치 못 찾음 {lost}", flush=True)
+    return new
+
+
 def collect(minutes=20):
     import requests
     p, S = RAW / 'cleanup.json', requests.Session()
