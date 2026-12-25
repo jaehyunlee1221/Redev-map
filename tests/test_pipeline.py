@@ -300,6 +300,11 @@ def test_rules():
     assert not blocked(z('자율주택정비사업', 4, c='자율주택'), '11440') and not blocked(z('모아타운', 5, c='모아타운'), '11440')
     assert not blocked(z('공동주택재건축', 2), '26110')           # 투기과열지구 밖
     assert permit(z('공동주택재건축'), '11650') and permit(z('신속통합기획', -1, c='신통기획'), '11650') and permit(z('주택정비형 재개발', st='후보지'), '11650')
+    R = '주택정비형 재개발'  # 필지 자료가 있으면 그걸로
+    assert '공공재개발' in permit(z(R, 2, pp='공공', pz=[1, .5, 270]), '11470') and '64%' in permit(z(R, 2, pp='공공', pz=[.64, .3, 332]), '11470') and permit(z(R, 2, pp='공공'), '11470')
+    assert permit(z(R, 1, pz=[1, .2, 400]), '11110') and not permit(z(R, 1, gu='종로구', pz=[1, 1, 151]), '11110') and not permit(z(R, 1, pz=[.1, 0, 300]), '11110')
+    assert not permit(z(R, 2, st='선정', pz=[0, 0, 143]), '11470') and permit(z('신속통합기획', -1, c='신통기획', pz=[0, 0, 143]), '11470')
+    assert not permit(z('가로주택정비사업', 2, c='가로주택', pz=[1, 0, 30]), '11440') and not permit(z(R, 6, pz=[1, 0, 30]), '11440')
     assert not permit(z('주택정비형 재개발'), '11650') and not permit(z('단독주택재건축'), '11650')
 
 

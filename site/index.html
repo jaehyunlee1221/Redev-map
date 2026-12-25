@@ -378,6 +378,7 @@ function valueHtml(i) {  // 사업이 끝났을 때 새 아파트 가치 (지금
     <b style="font-size:15px">84㎡ ${eok(Math.round(newVal(i, 84)))}</b>${tag(84)} · <b>59㎡ ${eok(Math.round(newVal(i, 59)))}</b>${tag(59)}
     ${v.q === 9 ? '<div style="color:var(--bad);font-size:11px">⚠ 근처에 규모가 맞는 신축 단지가 부족해 작은 단지까지 썼습니다. 참고만 하세요</div>' : ''}
     ${v.sm ? `<div style="font-size:11px;color:#92400e">${v.hh}세대 소단지라 시세를 ${Math.round((1 - v.sm) * 100)}% 낮춤 (서울 100세대 미만 새 단지의 실제 거래 기준)</div>` : ''}
+    ${v.lf ? `<div style="font-size:11px;color:#374151">비교 단지보다 역 거리·주변 땅값이 ${v.lf < 1 ? '불리해' : '유리해'} ${Math.abs(Math.round((1 - v.lf) * 100))}% ${v.lf < 1 ? '낮춤' : '높임'}</div>` : ''}
     ${v.hh ? `<div style="font-size:11px;color:#374151">구역 ${v.hest ? '추정 ' : '계획 '}${fmt(v.hh)}세대와 규모가 비슷한 단지 위주</div>` : ''}
     <div style="font-size:11px;color:#6b7280;margin-top:3px">비교 단지 (체크를 풀면 빼고 다시 계산)</div>
     ${v.comps.map(([n, d, by, p84, m84, h, p59, m59], k) => `<label style="display:block;font-size:12px;color:${ex.includes(n) ? '#9ca3af' : '#374151'}"><input type="checkbox" ${ex.includes(n) ? '' : 'checked'} onchange="xcomp(${i},${k})"> ${n} (${by}년${h ? ', ' + fmt(h) + '세대' : ', 세대수 미상'}, ${d < 1000 ? d + 'm' : (d / 1000).toFixed(1) + 'km'})

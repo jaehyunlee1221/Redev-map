@@ -1,7 +1,7 @@
 """매수 제한 판정 (config.yaml regulation) → 구역 속성 bx(매수 제한 사유) / pm(실거주 의무로 전세 끼고 매수가 어려운 사유)
   - 조합원 지위 양도 제한 (투기과열지구): 재건축은 조합설립인가, 재개발은 관리처분인가, 가로주택·소규모재건축·소규모재개발은 조합설립인가 이후
     → 그 뒤에 산 사람은 원칙적으로 현금청산 (도시정비법 39조 2항, 소규모주택정비법 24조). 매도인 10년 보유·5년 거주 등 예외는 물건마다 확인
-  - 토지거래허가구역: 아파트(국토부 지정), 신통기획 후보지(서울시 지정)
+  - 토지거래허가구역: 아파트(국토부 지정), 신통기획·공공재개발(서울시 지정) — 필지별 토지이용계획으로 확인 (permit.py)
   규제가 바뀌면 config.yaml만 고치면 됨"""
 import calendar
 from datetime import date
@@ -57,11 +57,17 @@ def delayed(p, today=None):
 
 
 def permit(p, sgg):
-    """토지거래허가 → 실거주 의무로 전세를 끼고 사기 어려우면 사유"""
+    """토지거래허가 → 실거주 의무로 전세를 끼고 사기 어려우면 사유. 필지 자료(pz, permit.py)를 먼저 보고, 없으면 사업 종류로 추정"""
     if is_apt(p) and any(str(sgg).startswith(str(x)) for x in REG['apt_permit']): return f"아파트 토지거래허가구역 (~{REG['apt_permit_until']})"
-    if REG['sintong_permit'] and (p.get('c') == '신통기획' or p.get('st')): return '신통기획 대상지는 대부분 토지거래허가구역'
-    return None
-
+    if p.get('c') in SMALL + ('모아타운',) or p.get('si', -1) >= 6: return None  # 모아타운은 도로 필지만 대상. 착공 뒤는 이미 묶임이 풀렸거나 살 물건이 없음
+    pub, st, z = p.get('pp') == '공공' and '재개발' in (p.get('t') or ''), REG['sintong_permit'] and (p.get('c') == '신통기획' or p.get('st')), p.get('pz')
+    if z:
+        a, b, n = z
+        if a >= (.2 if pub or st else .5) and (pub or st or a - b >= .3 or ('주택정비형' in (p.get('t') or '') and p.get('gu') != '종로구')):
+            return f"{'공공재개발 ' if pub else '신통기획 ' if st else ''}토지거래허가구역" + ('' if a >= .8 else f' (필지의 {a:.0%}가 해당, 지번 확인)')
+        if not (st and p.get('si', -1) < 0): return None  # 후보지는 자료를 받은 뒤 새로 묶였을 수 있어 아래로
+    if pub: return '공공재개발은 대부분 토지거래허가구역'
+    return '신통기획 대상지는 대부분 토지거래허가구역' if st else None
 
 def rights_year(p):
     """권리산정기준일 근사 연도: 이 해부터 준공된 신축 빌라는 분양권이 없을 수 있음 (실제 기준일은 구역마다 고시 → 확인 필요).
@@ -84,6 +90,8 @@ def caution(p):
         return '역세권 재개발(정비계획 방식): 정비계획 공람 공고 뒤 지은 빌라는 현금청산. ' + ('장기전세 방식인지는 이름으로 추정한 것이라 확인 필요' if p['yk'] == 2 else '')
     if p.get('c') == '역세권장기전세':
         return '재개발(정비계획) 방식인지 먼저 확인: 지구단위계획·주택법 방식이면 조합원 구조가 다름. 정비계획 공람 공고 뒤 지은 빌라는 현금청산'
+    if p.get('st') and p.get('pz') and not permit(p, REG['overheated'][0]) and p.get('si', -1) < 6:
+        return '신통기획 구역이지만 필지 자료에는 토지거래허가구역 표시가 없어 전세를 끼고 살 수 있다고 계산함. 계약 전에 토지이음에서 지번으로 확인'
     return None
 
 
