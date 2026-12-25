@@ -488,45 +488,55 @@ function irr(cf) {  // [[연, 금액]] → 연 수익률 (pipeline/invest.py irr
   return (lo + hi) / 2;
 }
 // ---------- 내 조건: 집 수·현금·모을 돈 → 취득세, 대출 한도, 입주까지 자금 계획 (이 브라우저에만 저장) ----------
-let ME = { own: 0, cash: null, dep: 0, save: 0, first: 0, max: null };  // 집 수(0·1·2+), 지금 쓸 수 있는 현금(억), 해마다 모을 돈(만원), 생애최초, 소득 때문에 빌릴 수 있는 최대(억)
+let ME = { own: 0, cash: null, dep: 0, inc: null, gap: 0, save: 0, first: 0, max: null };  // 집 수(0·1·2+), 지금 쓸 수 있는 현금(억), 해마다 모을 돈(만원), 생애최초, 소득 때문에 빌릴 수 있는 최대(억)
 try { ME = { ...ME, ...JSON.parse(localStorage.getItem('me') || '{}') }; } catch (e) {}
 const taxOf = pr => pr * (ME.own >= 2 ? .124 : ME.own === 1 ? .084 : pr <= 6e4 ? 0.011 : pr <= 9e4 ? 0.022 : 0.033);  // 취득세. 서울·성남은 조정대상지역이라 2주택째 8.4%, 3주택째부터 12.4% (전용 85㎡ 이하, 2026-10)
 const loanCap = v => v <= 15e4 ? 6e4 : v <= 25e4 ? 4e4 : 2e4;  // 규제지역 주택구입 대출 한도 (2025-10-15 대책)
-const loanOf = v => ME.own ? 0 : Math.min(v * (ME.first ? .7 : .4), loanCap(v), ME.max != null ? ME.max * 1e4 : 1e9);  // 집이 있으면(처분 안 하면) 0
+const monthly = (P, y = assume().coc) => { const i = y / 1200; return P > 0 ? P * i / (1 - Math.pow(1 + i, -360)) : 0; };  // 30년 원리금 균등 월 상환액
+const dsrMax = () => Math.min(ME.max != null ? ME.max * 1e4 : 1e9, ME.inc ? ME.inc * .4 / 12 / monthly(1, assume().coc + 3) : 1e9);  // 소득으로 빌릴 수 있는 최대: 갚는 돈이 연소득의 40%까지, 금리에 스트레스 3%p를 더해 심사
+const loanOf = v => ME.own ? 0 : Math.min(v * (ME.first ? .7 : .4), loanCap(v), dsrMax());  // 집이 있으면(처분 안 하면) 0
 function planOf(r) {  // 살 때 → 이주(전세금 반환) → 계약금 10% → 입주(중도금 60%는 집단대출로 미뤘다 갚고 + 잔금 30%). 그때마다 모자라는 돈
   if (ME.cash == null || !r || r.share == null || !r.yr) return null;
   const A = r.A, g = A.gr / 100, k = A.coc / 100, up = t => Math.pow(1 + g, t), pr = r.b.pr, js = r.pm || !r.b.js ? 0 : r.b.js, ln = loanOf(pr), dep = ME.dep * 1e4, useJs = js > 0 && js >= ln + dep, fund0 = useJs ? js : ln, fund = fund0, yr = r.yr;  // 전세 끼고 사면 내가 사는 집 보증금(dep)은 입주할 때에야 돌아오고, 직접 들어가 살면 지금 쓸 수 있음
   const T = [['살 때', 0, pr + taxOf(pr) - fund, fund ? (useJs ? `전세 ${eok(js)} 끼고` : `대출 ${eok(Math.round(ln / 100) * 100)} 받고 직접 거주`) : '전세·대출 없이']];
   if (useJs && js) T.push(['이주할 때', Math.max(yr - 4, 0), js, '세입자 전세금 돌려줌']);
-  if (r.share > 0) T.push(['분양 계약', Math.max(yr - 3.5, 0), r.share * .1 * up(yr - 3.5), '분담금의 10%'], ['입주할 때', yr, r.share * (.6 * up(yr - 1.75) * (1 + k * 1.75) + .3 * up(yr)), '중도금 대출 60% 갚기 + 잔금 30%']);
+  if (r.share > 0) T.push(['분양 계약', Math.max(yr - 3.5, 0), r.share * .1 * up(yr - 3.5), '분담금의 10%'], ['공사 중', Math.max(yr - 1.75, 0), 0, `중도금 60%를 6번 나눠 냄 → 집단대출 ${eok(Math.round(r.share * .6 * up(yr - 1.75) / 100) * 100)}로 미룸`], ['입주할 때', yr, r.share * (.6 * up(yr - 1.75) * (1 + k * 1.75) + .3 * up(yr)), '중도금 대출(이자 포함) 갚기 + 잔금 30%']);
   else if (r.share < 0) T.push(['입주할 때', yr, r.share * up(yr), '환급받음']);
-  let paid = 0; const rate = ME.save - (useJs ? 0 : ln * k);
-  const rows = T.map(([n, t, c, why]) => { paid += c; return { n, t, c, why, left: ME.cash * 1e4 + (!useJs || n === '입주할 때' ? dep : 0) + rate * t - paid }; });
+  let paid = 0; const got = t => ME.save * Math.max(t - (ME.gap || 0), 0) - (useJs ? 0 : ln * k * t);  // 저축을 시작할 때까지(gap)는 못 모음
+  const rows = T.map(([n, t, c, why]) => { paid += c; return { n, t, c, why, left: ME.cash * 1e4 + (!useJs || n === '입주할 때' ? dep : 0) + got(t) - paid }; });
   const now = -Math.min(rows[0].left, 0), last = rows[rows.length - 1], mid = -Math.min(0, ...rows.slice(1, r.share ? -1 : undefined).map(x => x.left)), end = r.share ? -Math.min(last.left, 0) : 0;
-  const v = r.val * up(yr), more = ME.own ? 0 : Math.max(Math.min(v * .4, loanCap(v), ME.max != null ? ME.max * 1e4 : 1e9) - (useJs ? 0 : ln), 0);  // 입주 때 새 집을 담보로 더 빌릴 수 있는 돈
-  return { rows, now, mid, end, more, lv: now > 0 ? 0 : mid > 0 ? 0 : end > more ? 0 : end > 0 ? 1 : 2 };
+  const v = r.val * up(yr), more = ME.own ? 0 : Math.max(Math.min(v * .4, loanCap(v), dsrMax()) - (useJs ? 0 : ln), 0);  // 입주 때 새 집을 담보로 더 빌릴 수 있는 돈
+  const debt = end + (useJs ? 0 : ln), pay = monthly(debt), room = ME.save / 12, heavy = end <= more && pay > room;  // 입주 뒤 남는 빚과 매달 갚을 돈, 매달 모을 수 있던 돈
+  const curve = Array.from({ length: Math.ceil(yr) + 1 }, (_, t) => [Math.min(t, yr), ME.cash * 1e4 + (useJs ? 0 : dep) + got(Math.min(t, yr)) - rows.filter(x => x.t <= Math.min(t, yr) && x.n !== '입주할 때').reduce((a, x) => a + x.c, 0)]);
+  return { rows, now, mid, end, more, debt, pay, room, heavy, curve, yr, lv: now > 0 || mid > 0 || end > more || heavy ? 0 : end > 0 ? 1 : 2 };
 }
-const planText = q => { const e = x => eok(Math.round(x / 100) * 100); return q.now > 0 ? `살 때부터 ${e(q.now)} 부족` : q.mid > 0 ? `살 수는 있지만 중간에 ${e(q.mid)} 부족` : q.end > q.more ? `입주 때 ${e(q.end)} 부족 (빌릴 수 있는 한도 ${q.more ? e(q.more) : '0'})` : q.end > 0 ? `입주 때 ${e(q.end)} 빌려야 함 (한도 안)` : '내 돈으로 입주까지 가능'; };
+const planText = q => { const e = x => eok(Math.round(x / 100) * 100); return q.now > 0 ? `살 때부터 ${e(q.now)} 부족` : q.mid > 0 ? `살 수는 있지만 중간에 ${e(q.mid)} 부족` : q.end > q.more ? `입주 때 ${e(q.end)} 부족 (빌릴 수 있는 한도 ${q.more ? e(q.more) : '0'})` : q.heavy ? `입주 뒤 매달 ${fmt(Math.round(q.pay))}만원 갚아야 해 모으는 돈(${fmt(Math.round(q.room))}만원)보다 큼` : q.end > 0 ? `입주 때 ${e(q.end)} 빌려 매달 ${fmt(Math.round(q.pay))}만원 갚으면 가능` : '내 돈으로 입주까지 가능'; };
+function planChart(q) {  // 해마다 손에 남는 돈 (입주 때 한꺼번에 내는 돈까지)
+  const P = [...q.curve, [q.yr, q.rows[q.rows.length - 1].left]], W = 260, H = 70, hi = Math.max(...P.map(p => p[1]), 0), lo = Math.min(...P.map(p => p[1]), 0), x = t => 4 + t / q.yr * (W - 8), y = v => 6 + (hi - v) / (hi - lo || 1) * (H - 22), Y = new Date().getFullYear();
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;margin-top:4px" role="img" aria-label="해마다 남는 돈"><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#9ca3af" stroke-dasharray="3 3"/><polyline fill="none" stroke="#4f46e5" stroke-width="2" points="${P.map(p => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(' ')}"/>${q.rows.filter(w => w.c).map(w => `<circle cx="${x(w.t)}" cy="${y(w.left)}" r="3.5" fill="${w.left < 0 ? '#dc2626' : '#4f46e5'}"/>`).join('')}<text x="4" y="${H - 2}" font-size="9" fill="#6b7280">${Y}년</text><text x="${W - 4}" y="${H - 2}" font-size="9" fill="#6b7280" text-anchor="end">${Math.round(Y + q.yr)}년 입주</text></svg>`;
+}
 function planHtml(i, r) {
   const q = planOf(r), e = x => (x < 0 ? '-' : '') + eok(Math.abs(Math.round(x / 100) * 100));
   if (!q) return ME.cash == null ? `<div style="margin-top:8px;font-size:12px"><a href="#" onclick="mePanel();return false">내 조건을 넣으면</a> 입주까지 돈이 언제 얼마나 필요한지 보여드립니다</div>` : '';
-  const c = ['var(--bad)', 'var(--warn)', 'var(--ok)'][q.lv];
-  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#eef2ff;border-left:4px solid #4f46e5;font-size:12px"><b>내 자금 계획</b> <b style="color:${c}">${planText(q)}</b>
-    <table style="width:100%;font-size:11px;margin-top:4px"><tr style="color:#6b7280"><td></td><td style="text-align:right">낼 돈</td><td style="text-align:right">남는 돈</td></tr>${q.rows.map(x => `<tr><td>${x.n} ${x.t ? `<span style="color:#6b7280">${x.t.toFixed(0)}년 뒤</span>` : ''}<div style="color:#9ca3af;font-size:10px">${x.why}</div></td><td style="text-align:right">${e(x.c)}</td><td style="text-align:right;color:${x.left < 0 ? 'var(--bad)' : 'inherit'}"><b>${e(x.left)}</b></td></tr>`).join('')}</table>
-    <div style="color:#9ca3af;font-size:10px">현금 ${ME.cash}억${ME.dep ? ` + 보증금 ${ME.dep}억` : ''}, 해마다 ${fmt(ME.save)}만원 모은다고 봄. 분담금은 연 ${r.A.gr}% 오름. 이주비 대출은 넣지 않음(받으면 이주 때 부담이 줄어듦). 대출은 실제 심사에서 줄 수 있음 · <a href="#" onclick="mePanel();return false">내 조건 바꾸기</a></div></div>`;
+  const c = ['var(--bad)', 'var(--warn)', 'var(--ok)'][q.lv], Y = new Date().getFullYear(), w = r.low ? planOf(Object.create(r, { share: { value: r.low.share }, yr: { value: r.yr + 3 } })) : null;
+  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:#eef2ff;border-left:4px solid #4f46e5;font-size:12px"><b>내 자금 계획</b> <b style="color:${c}">${planText(q)}</b>${planChart(q)}
+    <table style="width:100%;font-size:11px;margin-top:4px"><tr style="color:#6b7280"><td></td><td style="text-align:right;white-space:nowrap;padding-left:6px">낼 돈</td><td style="text-align:right;white-space:nowrap;padding-left:6px">남는 돈</td></tr>${q.rows.map(x => `<tr><td>${x.n} ${x.t ? `<span style="color:#6b7280">${Math.round(Y + x.t)}년</span>` : ''}<div style="color:#9ca3af;font-size:10px">${x.why}</div></td><td style="text-align:right;white-space:nowrap;padding-left:6px">${x.c ? e(x.c) : '-'}</td><td style="text-align:right;white-space:nowrap;padding-left:6px;color:${x.left < 0 ? 'var(--bad)' : 'inherit'}"><b>${e(x.left)}</b></td></tr>`).join('')}</table>
+    ${q.debt > 0 && q.end <= q.more ? `<div>입주 뒤 남는 빚 <b>${e(q.debt)}</b> → 30년 동안 매달 <b>${fmt(Math.round(q.pay))}만원</b> (연 ${r.A.coc}%) · 지금 모으는 돈은 매달 ${fmt(Math.round(q.room))}만원</div>` : ''}
+    ${w ? `<div style="margin-top:3px">분담금이 ${e(r.low.share)}까지 늘고 3년 늦어지면: <b style="color:${['var(--bad)', 'var(--warn)', 'var(--ok)'][w.lv]}">${planText(w)}</b></div>` : ''}
+    <div style="color:#9ca3af;font-size:10px">현금 ${ME.cash}억${ME.dep ? ` + 보증금 ${ME.dep}억` : ''}, ${ME.gap ? `${ME.gap}년 뒤부터 ` : ''}해마다 ${fmt(ME.save)}만원 모은다고 봄. 분담금은 연 ${r.A.gr}% 오름. 이주비 대출은 넣지 않음(받으면 이주 때 부담이 줄어듦). 대출은 실제 심사에서 줄 수 있음 · <a href="#" onclick="mePanel();return false">내 조건 바꾸기</a></div></div>`;
 }
 function mePanel() {
   const n = (k, l, st, ph) => `<label style="display:block;margin:8px 0">${l}<br><input id="me_${k}" type="number" step="${st}" value="${ME[k] ?? ''}" placeholder="${ph}" style="width:100%;padding:8px"></label>`;
   $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>내 조건</h3>
     <label style="display:block;margin:8px 0">세대가 가진 집 (이번에 사는 집 빼고)<br><select id="me_own" style="width:100%;padding:8px">${['없음 (무주택)', '1채', '2채 이상'].map((l, k) => `<option value="${k}" ${ME.own === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    ${n('cash', '지금 쓸 수 있는 현금 (억원, 지금 사는 집 보증금은 빼고)', .1, '예: 3')}${n('dep', '지금 사는 집 보증금 (억원)', .1, '예: 5')}${n('save', '해마다 모을 수 있는 돈 (만원)', 100, '예: 3000')}${n('max', '소득으로 빌릴 수 있는 최대 (억원, 모르면 비움)', .1, '은행에서 확인한 DSR 한도')}
+    ${n('cash', '지금 쓸 수 있는 현금 (억원, 지금 사는 집 보증금은 빼고)', .1, '예: 3')}${n('dep', '지금 사는 집 보증금 (억원)', .1, '예: 5')}${n('save', '부부가 해마다 모을 수 있는 돈 (만원)', 100, '생활비·월세 등 쓰고 남는 돈')}${n('gap', '저축을 못 하는 기간 (년, 휴직·육아 등)', .5, '없으면 비움')}${n('inc', '부부 연소득 합계 (만원, 세전)', 100, '대출 한도 계산용')}${n('max', '은행에서 확인한 대출 한도 (억원, 모르면 비움)', .1, '비우면 연소득으로 계산')}
     <label style="display:block;margin:8px 0"><input id="me_first" type="checkbox" ${ME.first ? 'checked' : ''}> 생애 첫 집 (담보인정비율 70%)</label>
     <button id="me_ok" style="width:100%;padding:10px">저장</button> <button id="me_no" style="width:100%;padding:6px;margin-top:4px">지우기</button>
-    <div class="note">취득세: 무주택 1.1~3.3%, 2주택째 8.4%, 3주택째부터 12.4% (서울·성남 전역 조정대상지역, 전용 85㎡ 이하). 대출: 규제지역 40%(생애 첫 집 70%), 15억까지 6억·25억까지 4억·넘으면 2억. 집이 있으면 0으로 봅니다(팔기로 약정하면 무주택과 같으니 '없음'을 고르세요). 전세를 끼는 것과 대출받아 직접 사는 것은 같이 못 한다고 보고 지금 돈이 덜 드는 쪽을 씁니다. 보증금은 직접 들어가 살 때는 바로, 전세를 끼고 살 때는 새 집에 입주할 때 돌려받는 돈으로 봅니다. 2026년 12월에 확인한 규정이고 바뀔 수 있습니다. 이 브라우저에만 저장됩니다.</div>`;
+    <div class="note">취득세: 무주택 1.1~3.3%, 2주택째 8.4%, 3주택째부터 12.4% (서울·성남 전역 조정대상지역, 전용 85㎡ 이하). 대출: 규제지역 40%(생애 첫 집 70%), 15억까지 6억·25억까지 4억·넘으면 2억. 연소득을 넣으면 갚는 돈이 소득의 40%를 넘지 않는 선(금리 +3%p로 심사)까지로 줄입니다. 집이 있으면 0으로 봅니다(팔기로 약정하면 무주택과 같으니 '없음'을 고르세요). 전세를 끼는 것과 대출받아 직접 사는 것은 같이 못 한다고 보고 지금 돈이 덜 드는 쪽을 씁니다. 보증금은 직접 들어가 살 때는 바로, 전세를 끼고 살 때는 새 집에 입주할 때 돌려받는 돈으로 봅니다. 2026년 12월에 확인한 규정이고 바뀔 수 있습니다. 이 브라우저에만 저장됩니다.</div>`;
   closePop(); $('panel').style.display = 'block';
   const num = k => $('me_' + k).value === '' ? null : +$('me_' + k).value;
-  $('me_ok').onclick = () => { ME = { own: +$('me_own').value, cash: num('cash'), dep: num('dep') || 0, save: num('save') || 0, max: num('max'), first: $('me_first').checked ? 1 : 0 }; try { localStorage.setItem('me', JSON.stringify(ME)); } catch (e) {} recoPanel(); };
-  $('me_no').onclick = () => { ME = { own: 0, cash: null, dep: 0, save: 0, first: 0, max: null }; try { localStorage.removeItem('me'); } catch (e) {} mePanel(); };
+  $('me_ok').onclick = () => { ME = { own: +$('me_own').value, cash: num('cash'), dep: num('dep') || 0, inc: num('inc'), gap: num('gap') || 0, save: num('save') || 0, max: num('max'), first: $('me_first').checked ? 1 : 0 }; try { localStorage.setItem('me', JSON.stringify(ME)); } catch (e) {} recoPanel(); };
+  $('me_no').onclick = () => { ME = { own: 0, cash: null, dep: 0, inc: null, gap: 0, save: 0, first: 0, max: null }; try { localStorage.removeItem('me'); } catch (e) {} mePanel(); };
 }
 // ---------- 계약 전 확인 목록: 구역·물건 조건에 맞는 것만. 체크는 이 브라우저에 저장 ----------
 let CK = {};
