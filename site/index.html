@@ -19,7 +19,7 @@
   button.on { background:var(--accent) !important; color:#fff; border-color:var(--accent) !important; }
   #legend { position:absolute; left:10px; bottom:24px; background:#fffe; border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:12px; z-index:2; }
   #legend i { display:inline-block; width:12px; height:12px; border-radius:2px; margin:0 4px 0 8px; vertical-align:-2px; }
-  #panel { position:absolute; right:10px; top:60px; width:320px; max-height:calc(100% - 80px); overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:14px; box-shadow:0 4px 16px #0003; z-index:3; display:none; }
+  #panel { position:absolute; right:10px; top:60px; width:360px; max-height:calc(100% - 80px); overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:14px; box-shadow:0 4px 16px #0003; z-index:3; display:none; }
   #panel h3 { margin:0 0 8px; font-size:15px; }
   #panel table { width:100%; border-collapse:collapse; }
   #panel td { padding:5px 0; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -31,18 +31,19 @@
   .maplibregl-popup-content { font-size:13px; line-height:1.5; max-height:58vh; overflow-y:auto; }
   .ptop { position:sticky; top:0; background:var(--bg); z-index:5; }
   .maplibregl-popup-content:has(.ptop) { padding-top:0; } .maplibregl-popup-content > .ptop { padding-top:10px; padding-right:22px; } .maplibregl-popup-content:has(.ptop) + .maplibregl-popup-close-button, .maplibregl-popup-close-button { z-index:6; }
+  .ptop .x { right:-6px; top:2px; width:40px; height:40px; font-size:24px; } .maplibregl-popup-content:has(.ptop) > .maplibregl-popup-close-button { display:none; }
   .ptab { position:sticky; z-index:5; display:flex; background:var(--bg); border-bottom:1px solid var(--line); margin-bottom:6px; }
   .ptab button { flex:1; min-height:38px; padding:4px 0; border:0; border-bottom:3px solid transparent; background:none; color:var(--muted); font:inherit; font-size:13px; white-space:nowrap; }
   .ptab button[aria-selected=true] { color:var(--accent); border-color:var(--accent); font-weight:700; }
   .kv { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px; } .kv div { background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:11px; color:var(--muted); } .kv b { display:block; font-size:15px; color:var(--fg); }
   .steps { display:flex; gap:2px; margin:6px 0 2px; } .steps span { flex:1; height:6px; border-radius:3px; background:#e5e7eb; }
   .stepn { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); }
-  .stg { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+  .stg { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
   .stg button { min-height:32px; padding:3px 2px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--fg); font:inherit; font-size:11.5px; white-space:nowrap; }
   .stg button small { color:var(--muted); font-size:10px; } .stg button.off { opacity:.45; background:#f3f4f6; }
   .stgh { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-bottom:4px; }
   #legend .stg i { width:9px; height:9px; border-radius:50%; margin:0 3px 0 0; vertical-align:0; } #panel .stg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:3px; }
-  #panel .stgw { margin-bottom:8px; }
+  #panel .stgw { margin-bottom:8px; } #r_f .stg button { font-size:11px; letter-spacing:-.4px; overflow:hidden; } #r_f .stg i { margin-right:2px; width:7px; height:7px; }
   .zi { padding:7px 4px; border-bottom:1px solid var(--line); cursor:pointer; } .zi:hover { background:#f3f4f6; }
   .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
   .x { position:absolute; right:10px; top:8px; border:0; background:none; font-size:20px; color:var(--muted); }
@@ -52,8 +53,9 @@
     body:has(.maplibregl-popup) #legend, body:has(.maplibregl-popup) .maplibregl-ctrl-bottom-right { display:none; }  /* 구역 창을 볼 때는 단계 버튼·축척이 가리지 않게 */
     .maplibregl-popup { position:fixed; left:0 !important; right:0; top:auto !important; bottom:0; width:100%; max-width:none !important; transform:none !important; z-index:4; }
     .maplibregl-popup-tip { display:none; }
-    .maplibregl-popup-content { max-height:66vh; border-radius:14px 14px 0 0; padding:0 14px 16px; box-shadow:0 -4px 20px #0003; }
+    .maplibregl-popup-content { max-height:66vh; border-radius:14px 14px 0 0; padding:0 14px 16px; width:100%; box-shadow:0 -4px 20px #0003; }
     .maplibregl-popup-content > .ptop { margin:0 -14px; padding:10px 44px 6px 14px; }
+    .ptop .x { right:4px; top:4px; }
     .maplibregl-popup-content > .ptab { margin:0 -14px 8px; padding:0 10px; }
     .maplibregl-popup-content:not(:has(.ptop)) { padding-top:14px; }
     .maplibregl-popup-close-button { position:absolute; right:4px; top:4px; font-size:24px; width:40px; height:40px; z-index:6; color:var(--muted); }
@@ -1044,8 +1046,8 @@ function zonePopup(f, at, parcelLink) {
   if (popZ !== i) PTAB = 0;
   popZ = i; closePop();
   const R = si < 7 ? invest(i) : null, nl = (ZI?.z?.[i]?.t || []).filter(t => t[17]).length + (REST[i]?.length || 0);
-  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '300px' }).setLngLat(at || f.geometry.coordinates).setHTML(
-    `<div class="ptop">${z.c ? `<span class="badge" style="background:${ccol(z.c)}">${z.c}</span> ` : ''}<b style="font-size:15px">${z.n}</b> <a href="#" onclick="setFav(${i});return false" title="관심 구역" style="font-size:17px;text-decoration:none;color:#ca8a04">${FAV.includes(favKey(z)) ? '★' : '☆'}</a><br><span style="color:#6b7280">${[z.al, z.gu, z.c ? '' : z.t, z.pp, z.gp].filter(Boolean).join(' · ')}</span></div>
+  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '380px' }).setLngLat(at || f.geometry.coordinates).setHTML(
+    `<div class="ptop"><button class="x" aria-label="닫기" onclick="closePop()">×</button>${z.c ? `<span class="badge" style="background:${ccol(z.c)}">${z.c}</span> ` : ''}<b style="font-size:15px">${z.n}</b> <a href="#" onclick="setFav(${i});return false" title="관심 구역" style="font-size:17px;text-decoration:none;color:#ca8a04">${FAV.includes(favKey(z)) ? '★' : '☆'}</a><br><span style="color:#6b7280">${[z.al, z.gu, z.c ? '' : z.t, z.pp, z.gp].filter(Boolean).join(' · ')}</span></div>
      <div class="ptab" role="tablist">${['요약', `매물${nl ? ' ' + nl : ''}`, '돈 계산', '시세', '사업 정보'].map((t, k) => `<button role="tab" onclick="ptab(${k})">${t}</button>`).join('')}</div>
      <section>
      <div style="margin-top:6px">현재 단계 <b style="color:${scol(si)}">${z.s || '미상'}</b>${si < 0 && z.ds == null ? ' <span style="color:#9ca3af">(후보·계획 단계)</span>' : ''}${z.op ? ` <span style="color:#6b7280">· 시행 ${z.op}</span>` : ''}</div>
