@@ -1,3 +1,4 @@
+import pytest
 import json
 from pipeline import build, common, fetch, metrics
 from pipeline.metrics import agg_bldgs, agg_owners, is_old, pnu_of, YEAR
@@ -789,3 +790,42 @@ def test_delayed_transfer():
     z = lambda **k: dict(dict(t='공동주택재건축', si=2), **k)
     assert delayed(z(jo='2021-04-12'), t) and not delayed(z(jo='2024-04-12'), t) and not delayed(z(jo='2013-12-19', si=4, sa='2026-07-01'), t)
     assert delayed(z(jo='2015-01-01', si=5, sa='2023-10-12'), t) and not delayed(z(si=6, sa='2020-01-01', cs='2025-01-01'), t) and not delayed(z(t='주택재개발', jo='2015-01-01'), t)
+
+
+def test_listing_flags():
+    """설명 글로 근생(1)·임대사업자 승계(2)·현금청산(4)·위반(8)·무허가(16)를 가려냄. '근생 아님' 같은 말은 뺌"""
+    from pipeline.listings import flags
+    assert flags('근생 급매') == 1 and flags('입주권 나오는 근생원룸') == 1 and flags('임대사업자 승계 조건') == 2 and flags('현금청산 대상') == 4 and flags('위반건축물') == 8 and flags('무허가 주택') == 16
+    assert flags('근생 아님, 위반 없음') == 0 and flags('재개발 투자 추천') == 0 and flags(None) == 0
+
+
+def test_unit_doubt():
+    """주택 공시가격이 2층부터 있는 건물의 1층 매물 = 근생 의심(32), 공시가격이 아예 없는 자리 = 64"""
+    from pipeline.unit import doubt, units
+    pr = lambda h, f: dict(dongNm='', hoNm=h, floorNm=f, prvuseAr='45', pblntfPc='200000000', stdrYear='2026')
+    H = {'a': dict(u=units([pr('201', '2'), pr('301', '3')], [])), 'b': dict(u=[])}
+    r = lambda fl, y='20070101': dict(floor=fl, built=y)
+    assert doubt(r('1/4'), ['a'], H) == 32 and doubt(r('2/4'), ['a'], H) == 0 and doubt(r('저/4'), ['a'], H) == 0
+    assert doubt(r('1/4'), ['b'], H) == 64 and doubt(r('1/4'), ['없음'], H) == 0
+
+
+def test_value_mix():
+    """가까운 신축이 없거나 300세대 미만이면 동네 시세 위주. 동네 시세가 없으면 비교 단지만"""
+    from pipeline.value import mix, loc_adj, Local
+    assert mix(100, None, 500, 300) == 100 and mix(100, 64, 200, 300) == pytest.approx(64) and mix(100, 64, 500, 300) == pytest.approx(80)
+    assert 64 < mix(100, 64, 500, 2000) < 80
+    assert loc_adj((5.0, 17.5), (5.0, 15.5), (-.05, .3)) == loc_adj((5.0, 15.85), (5.0, 15.5), (-.05, .3))   # 상업지 땅값으로 시세를 부풀리지 않음
+    assert Local([]).at(127, 37.5, 500, 84, (5., 15.)) is None
+
+
+def test_local_new_price():
+    """구축만 있는 동네에서도 연식 차이를 맞춰 새 아파트 값을 냄"""
+    import random
+    from datetime import date
+    from pipeline.value import Local
+    random.seed(1); Y, cs = date.today().year, []
+    for k in range(700):
+        a = random.choice([2, 5, 8, 15, 25, 35]); p = 100000 * (1 - .01 * a) * random.uniform(.97, 1.03)
+        cs.append(dict(n=str(k), x=127.05 + random.uniform(-.03, .03), y=37.55 + random.uniform(-.02, .02), by=Y - a, hh=500, sgg=str(k % 5), loc=(6., 15.5), last={84: (202601, 5, p)}))
+    v, n = Local(cs).at(127.05, 37.55, 500, 84, (6., 15.5))
+    assert abs(v / 95000 - 1) < .03 and n == 25

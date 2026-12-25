@@ -61,6 +61,20 @@ def pick(U, area, fl):
     return (round(land, 2) if land else None, round(median(u[2] for u in p)) if p else None, max(u[3] for u in p) if p else None)
 
 
+def doubt(r, ks, have):
+    """공동주택 공시가격으로 본 의심: 32 = 건물에서 주택이 시작되는 층보다 아래 층 (근생·오피스텔은 공동주택 공시가격이 없음), 64 = 지은 지 2년 넘었는데 그 자리에 공시가격 자체가 없음 (지번이 어긋난 경우도 있음), 0 = 괜찮거나 모름
+    설명에 '근생'이라고 적힌 매물 44건 중 19건이 32, 안 적힌 매물은 10,225건 중 75건 (2026-12-25). 1층부터 근생인 옛 건물의 반지하 집은 뺌"""
+    if not ks or any(k not in have for k in ks): return 0
+    F, A = have[ks[0]]['u'], [u for k in ks for u in have[k]['u']]
+    y = int(num(str(r.get('built') or '')[:4]))
+    if not A: return 64 if 1950 < y <= time.localtime().tm_year - 2 else 0
+    a = str(r.get('floor') or '').split('/')[0]
+    if not F or not re.fullmatch(r'B?\d+', a): return 0
+    f = floor(a)
+    if f < 0 and y < 2005: return 0
+    return 32 if f < min(u[1] for u in F) and not any(u[1] == f for u in A) else 0
+
+
 def parcels(V, near=1.5e-4):
     """매물들 → {매물 번호: [지번(PNU) …]} 위치가 들어간 필지 먼저, 그다음 약 15m 안 가까운 순 3곳"""
     from shapely import STRtree, points
@@ -80,7 +94,7 @@ def parcels(V, near=1.5e-4):
 
 
 def enrich(V, minutes=40):
-    """→ {매물 번호: (대지지분, 공시가격, 연도)}. 못 받은 지번은 다음 실행에 이어서"""
+    """→ {매물 번호: (대지지분, 공시가격, 연도, 의심(doubt))}. 못 받은 지번은 다음 실행에 이어서"""
     from .fetch import get, ned, Stop
     have = {k: v for k, v in (json.loads(gzip.open(CACHE).read()) if CACHE.exists() else {}).items() if v.get('v') == VER or not v['u']}
     where, now, until, st, err, stop, lock = parcels(V), time.time(), time.time() + minutes * 60, Counter(), Counter(), [], threading.Lock()
@@ -112,6 +126,9 @@ def enrich(V, minutes=40):
             p = pick(u, r['area'], r['floor'])
             if p: return n, p
     with ThreadPoolExecutor(4) as ex: out = dict(x for x in ex.map(one, V) if x)
+    for r in V:
+        n = str(r['article_no']); d = doubt(r, where.get(n, []), have)
+        if n in out or d: out[n] = (*out.get(n, (None, None, None)), d)
     CACHE.parent.mkdir(exist_ok=True)
     with gzip.open(CACHE, 'wt', encoding='utf-8') as f: json.dump(have, f, separators=(',', ':'))
     print(f"빌라 상세: 매물 {len(V)}건 중 공시가격 {sum(bool(p[1]) for p in out.values())}건 · 실제 대지지분 {sum(bool(p[0]) for p in out.values())}건 · 새로 받은 것 {dict(st)} · 실패 {sum(err.values())} {err.most_common(1)} {stop[:1]}", flush=True)

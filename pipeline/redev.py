@@ -570,11 +570,13 @@ def main():
     fit_blocks(polys, feats, loc, _za(), n0)
     from .permit import shares
     print(f'토지거래허가구역 확인: 경계가 있는 구역 {shares(feats, polys, loc)}곳', flush=True)
-    from .rules import mark
+    from .rules import mark, REG
     sg = {g: c[:5] for (g, _), c in loc.dong.items()}
     for f in feats:  # 매수 제한·토지거래허가 표시 (지도 팝업·투자 추천)
         pr = f['properties']; s = sg.get(pr.get('gu'), '11')  # 정비사업 출처가 모두 서울시라 구를 모르면 서울로
         mark(pr, s)
+        for gu, key, nm in REG.get('aliases') or []:
+            if pr.get('gu') == gu and key.replace(' ', '') in f"{pr.get('n')} {pr.get('a')}".replace(' ', ''): pr['al'] = nm
     print(f"매수 제한 {sum('bx' in f['properties'] for f in feats)}곳 · 토지거래허가 {sum('pm' in f['properties'] for f in feats)}곳 / {len(feats)}", flush=True)
     (OUT / 'zonepoly.geojson').write_text(json.dumps(dict(type='FeatureCollection', features=polys), ensure_ascii=False,
                                                       separators=(',', ':')), encoding='utf-8')

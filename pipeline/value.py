@@ -25,8 +25,8 @@ def recent(band, now, n=5):
     return L[0][0], len(L), round(statistics.median(x[2] * now(x[0]) for x in L) / 100) * 100
 
 
-def complexes(loc):
-    """신축 단지별 ㎡당 매매가 중위 (만원/㎡) + 위치"""
+def complexes(loc, age=60):
+    """준공 age년 이내 단지별 ㎡당 매매가 중위 (만원/㎡) + 위치. 비교 단지는 이 중 10년 이내(NEW)만, 구축까지는 동네 시세(Local)에 씀"""
     t = date.today()
     ym0 = (t.year - 2) * 100 + t.month  # 최근 24개월
     gu = {p10[:5]: g for (g, _), p10 in loc.dong.items()}
@@ -36,7 +36,7 @@ def complexes(loc):
         for r in json.loads(p.read_text(encoding='utf-8')):
             try: amt, ar, by = float(r['dealAmount'].replace(',', '')), float(r['excluUseAr']), int(r['buildYear'] or 0)
             except ValueError: continue
-            if r.get('cdealType') or not (55 <= ar <= 114) or t.year - by > 10: continue
+            if r.get('cdealType') or not (55 <= ar <= 114) or t.year - by > age: continue
             agg[(p.parent.name, r['umdNm'], r['jibun'], r['aptNm'], by)].append((int(p.stem), int(r.get('dealDay') or 0), amt, ar))
     out, hh = [], {}
     now = price_index('rtms')  # 구별 실거래 지수로 지금 시세에 맞춤
@@ -167,6 +167,88 @@ def backtest(cs, beta, b=84):
     return {k: q(v) for k, v in e.items() if v}
 
 
+class Local:
+    """동네 시세: 반경 3km의 모든 아파트(구축 포함)를 연식·세대수·역 거리·땅값·평형 차이만큼 맞춘 뒤 가까운 순으로 크게 가중해 '여기 새 아파트라면' 값을 냄.
+    신축 비교 단지(pick)만 쓰면 근처에 300세대 이상 새 단지가 없는 동네를 2~3km 떨어진 비싼 곳과 견주게 됨.
+    신축 618건을 숨기고 맞힌 결과(2026-12-25, 구를 통째로 빼고 계수를 정함): 1km 안에 비교 단지가 없는 56건 중간 오차 13.5 → 8.1%, 100~299세대에서 20% 넘게 비싸게 본 비율 22 → 6%"""
+    AGE, AT, H = (0, 3, 6, 10, 15, 20, 25, 30, 35, 40, 60), 5, 200  # 연식 마디, 완공 뒤 값으로 볼 연식(비교 단지들의 평균에 가깝게), 거리 완충 m
+
+    def __init__(self, cs):
+        import numpy as np
+        self.np, self.Y = np, date.today().year
+        self.rec = [(c, b, math.log(c['last'][b][2] / b)) for b in BANDS for c in cs if b in c['last'] and (c['hh'] or 0) >= 30 and c.get('loc')]
+        self.ok = len(self.rec) >= 500
+        if not self.ok: return
+        self.P = np.array([[c['x'] * 88300, c['y'] * 110540] for c, *_ in self.rec]); self.y = np.array([r[2] for r in self.rec])
+        self.age = np.array([self.Y - c['by'] for c, *_ in self.rec]); self.hh = np.array([c['hh'] for c, *_ in self.rec])
+        self.F = np.array([self.feat(self.Y - c['by'], c['hh'], b, c['loc']) for c, b, _ in self.rec])
+        self.N = np.array([north(c['x'], c['y']) for c, *_ in self.rec]); self.id = np.array([id(c) for c, *_ in self.rec]); self.gu = np.array([c['sgg'] for c, *_ in self.rec])
+        self.X, self.E, self.G = self.diffs()
+        self.B = self.fit()
+
+    def feat(self, age, hh, b, loc):
+        np = self.np
+        return [np.interp(age, self.AGE, np.eye(len(self.AGE))[k]) for k in range(1, len(self.AGE))] + [math.log(min(hh, 2000)), max(0., math.log(300 / hh)), float(b == 84), *loc]
+
+    def diffs(self, near=1200):
+        """1.2km 안 이웃들의 평균과의 차이 (입지 차이를 지움)"""
+        np, X, E, G = self.np, [], [], []
+        for i in range(len(self.y)):
+            d = np.hypot(*(self.P - self.P[i]).T)
+            j = (d < near) & (self.id != self.id[i]) & (self.N == self.N[i])
+            if j.sum() >= 4: X.append(self.F[i] - self.F[j].mean(0)); E.append(self.y[i] - self.y[j].mean()); G.append(self.gu[i])
+        return np.array(X), np.array(E), np.array(G)
+
+    def fit(self, skip=None):
+        np, k = self.np, self.F.shape[1]
+        m = self.G != skip
+        return np.linalg.lstsq(np.vstack([self.X[m], .3 * np.eye(k)]), np.r_[self.E[m], np.zeros(k)], rcond=None)[0]
+
+    def at(self, x, y, hh, b, loc, age=None, me=None, B=None, far=3000):
+        """→ (전용 b㎡ 값 만원, 쓴 단지 수) 또는 None"""
+        np = self.np
+        if not self.ok or not loc: return None
+        B = self.B if B is None else B
+        d = np.hypot(*(self.P - np.array([x * 88300, y * 110540])).T)
+        j = np.where((d < far) & (self.N == north(x, y)) & (self.id != (id(me) if me else 0)))[0]
+        if len(j) < 8: return None
+        w = 1 / (d[j] ** 2 + self.H ** 2) * np.where(self.age[j] <= 10, 3, np.where(self.age[j] <= 20, 1.5, np.where(self.age[j] >= 30, .3, 1))) * np.sqrt(np.minimum(self.hh[j], 1000) / 300)
+        o = np.argsort(-w)[:25]; j, w = j[o], w[o]
+        e = self.y[j] - self.F[j] @ B; m = np.average(e, weights=w)
+        return b * math.exp(float(np.array(self.feat(self.AT if age is None else age, max(hh or 500, 30), b, loc)) @ B + np.average(np.clip(e, m - .4, m + .4), weights=w))), len({self.id[k] for k in j})
+
+
+def mix_w(hh, near): return 0 if hh and hh < 300 else .5 if near <= 1000 else .3
+
+
+def mix(old, loc, hh, near):
+    """신축 비교(old)와 동네 시세(loc)를 섞음: 300세대 이상이고 1km 안에 비교 단지가 있으면 반반, 멀면 비교 단지를 30%만, 300세대 미만은 동네 시세만"""
+    if not loc: return old
+    a = mix_w(hh, near)
+    return math.exp(a * math.log(old) + (1 - a) * math.log(loc))
+
+
+def mix_test(L, cs, beta, lk, tab):
+    """신축을 하나씩 숨기고(계수는 그 구를 빼고) 섞은 값으로 맞힌 결과 → {평형 구분 없이: {n, mape, over20, high20, bias}}, 100세대 미만 할인 배율"""
+    if not L.ok: return None, 1.0
+    K, R = {g: L.fit(g) for g in {c['sgg'] for c in cs}}, []
+    for b in BANDS:
+        for c in cs:
+            if b not in c['last'] or (c['hh'] or 0) < 30 or not c.get('loc'): continue
+            S = pick(c['x'], c['y'], c['hh'], cs, b, c, c['sgg'])[0]
+            q = L.at(c['x'], c['y'], c['hh'], b, c['loc'], L.Y - c['by'], c, K[c['sgg']])
+            if not S or not q: continue
+            old = wgeo([(s['last'][b][2] * size_adj(c['hh'], s['hh'], beta) * loc_adj(c['loc'], s.get('loc'), lk), w) for _, s, w in S]) * small_adj(c['hh'], tab)
+            R.append((c['hh'], old / c['last'][b][2] - 1, mix(old, q[0], c['hh'], min(d for d, *_ in S)) / c['last'][b][2] - 1))
+    small = [r[2] for r in R if r[0] < 100]
+    k = min(1.0, round(1 / (1 + statistics.median(small)), 3)) if len(small) >= 20 else 1.0
+    def q(E): return dict(n=len(E), mape=round(statistics.median(map(abs, E)), 3), bias=round(statistics.median(E), 3), over20=round(sum(abs(x) > .2 for x in E) / len(E), 3), high20=round(sum(x > .2 for x in E) / len(E), 3))
+    for nm, f in (('전체', lambda h: True), ('300세대+', lambda h: h >= 300), ('100~299세대', lambda h: 100 <= h < 300), ('100세대 미만', lambda h: h < 100)):
+        E = [r for r in R if f(r[0])]
+        if E: print(f'  신축 시세 검증 {nm}: 비교 단지만 {q([r[1] for r in E])} → 동네 시세와 섞음 {q([r[2] for r in E])}', flush=True)
+    return q([r[2] for r in R]), k
+
+
 def land_points():
     """단독·빌라가 서는 크기(40~400㎡)의 '대' 필지 → (좌표 배열, 공시지가 배열)"""
     import numpy as np
@@ -223,9 +305,10 @@ def loc_fit(R):
 
 
 def loc_adj(z, c, k):
-    """비교 단지 c의 값을 구역 z의 입지로 옮기는 배율 (±25%까지)"""
+    """비교 단지 c의 값을 구역 z의 입지로 옮기는 배율 (±15% 안팎까지)"""
     if not z or not c or not any(k): return 1.0
-    return min(max(math.exp(k[0] * (z[0] - c[0]) + k[1] * (z[1] - c[1])), .75), 1.25)
+    lim = lambda v, m: min(max(v, -m), m)  # 검증에 나온 차이 범위를 넘으면 그 끝까지만 (상업지 땅값으로 시세를 부풀리지 않게)
+    return math.exp(k[0] * lim(z[0] - c[0], 1.2) + k[1] * lim(z[1] - c[1], .35))
 
 
 def loc_test(R):
@@ -242,15 +325,18 @@ def loc_test(R):
 
 def main():
     loc = Locator()
-    cs = complexes(loc)
+    al = complexes(loc)
+    where = locator()
+    for c in al: c['loc'] = where(c['x'], c['y'])
+    cs = [c for c in al if date.today().year - c['by'] <= 10]  # 비교 단지(신축)
     beta, nb = size_beta(cs)
     bt = backtest(cs, beta)
-    where = locator()
-    for c in cs: c['loc'] = where(c['x'], c['y'])
     LR = loc_rows(cs, beta); lk, lt = loc_fit(LR), loc_test(LR)
     print(f'입지 보정 계수: 역 거리 {lk[0]:.3f}, 땅값 {lk[1]:.3f} ({len(LR)}건) · 검증 {lt}', flush=True)
     print('검증(300세대+ 단지를 숨기고 84㎡ 맞히기):', bt, flush=True)
     tab = small_table(cs, beta)
+    L0 = Local(al); mt, ks = mix_test(L0, cs, beta, lk, tab)
+    print(f'동네 시세: 아파트 {len(al)}곳 · 100세대 미만 추가 배율 {ks}', flush=True)
     zs = json.loads((OUT / 'zones.geojson').read_text(encoding='utf-8'))['features']
     out, tc, code = {}, defaultdict(int), {g: p10[:5] for (g, _), p10 in loc.dong.items()}
     for i, f in enumerate(zs):
@@ -275,12 +361,23 @@ def main():
                 S += [t for t in L if not any(t[1] is u[1] for u in S)]
             else:
                 o[f'v{b}'] = round(ppm * b / 100) * 100; o[f'n{b}'] = 0  # 그 평형 거래가 없으면 ㎡당 중위로
+        dn = min(d for d, *_ in S)
+        for b in BANDS:  # 동네 시세(구축까지)와 섞음. c = 비교 단지로만 본 값, l = 동네 시세, r = 최종 ÷ c
+            q = L0.at(x, y, zh, b, zl)
+            if not q: continue
+            k = ks if zh and zh < 100 else 1
+            c0, lv = o[f'v{b}'], q[0] * k
+            v = min(mix(c0, lv, zh, dn), c0 * 1.25)  # 올리는 쪽은 +25%까지만 (구축값에 재건축 기대가 섞여 있을 수 있음)
+            if zh and zh < 300 and b == 84: t = L0.at(x, y, 300, b, zl); o['sm'] = round(min(lv / t[0], 1), 3)  # 소단지 할인 (짓는 값은 비슷하므로 분양가 계산에서 되돌림)
+            o[f'c{b}'], o[f'l{b}'], o[f'v{b}'], o[f'r{b}'], o['ln'] = c0, round(lv / 100) * 100, round(v / 100) * 100, round(v / c0, 3), q[1]; o['w'] = mix_w(zh, dn)
+        nr = sorted((math.hypot((c['x'] - x) * 88300, (c['y'] - y) * 110540), id(c), c) for c in al if (c['hh'] or 0) >= 100 and c['last'] and abs(c['x'] - x) < .012 and abs(c['y'] - y) < .0095 and north(c['x'], c['y']) == north(x, y))[:4]
+        if nr: o['near'] = [[c['n'], round(d), c['by'], c['hh'], *(c['last'][b][2] if b in c['last'] else None for b in (84, 59))] for d, _, c in nr if d <= 1000]  # 눈으로 견줄 가까운 아파트 (연식 무관)
         lp = lambda c, b: list(c['last'][b][::2]) if b in c['last'] else [None, None]  # [연월, 금액]
         # [단지, 거리, 준공, 84 최근가, 84 월, 세대, 59 최근가, 59 월, 가중치, 규모 보정] — 지도에서 단지를 빼고 다시 계산할 수 있게
         o['comps'] = [[c['n'], round(d), c['by'], lp(c, 84)[1], lp(c, 84)[0], c['hh'], lp(c, 59)[1], lp(c, 59)[0], round(w * 1e6), round(adj(c), 3)] for d, c, w in sorted(S, key=lambda t: -t[2])]
         out[str(i)] = o
-    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 최근 매매 5건을 지금 시세로 맞춘 중간값(24개월 안). 거리(가까울수록 크게)와 규모 유사도로 가중한 기하평균에, 비교 단지보다 역에서 멀거나 주변 땅값(공시지가)이 싼 만큼 낮춤',
-                n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()), bt=(lt or {}).get('후') or bt.get('지금'))
+    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 최근 매매 5건을 지금 시세로 맞춘 중간값(24개월 안). 거리(가까울수록 크게)와 규모 유사도로 가중한 기하평균에, 비교 단지보다 역에서 멀거나 주변 땅값(공시지가)이 싼 만큼 낮추고, 반경 3km의 모든 아파트를 연식·세대수·역·땅값 차이만큼 맞춘 동네 시세와 섞음',
+                n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()), bt=mt or (lt or {}).get('후') or bt.get('지금'))
     (OUT / 'zvalue.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f'신축 비교 단지 {len(cs)}곳 (세대수 확인 {sum(1 for c in cs if c["hh"])}, 300세대+ {sum(1 for c in cs if (c["hh"] or 0) >= 300)}) · β={beta:.3f} (단지 {nb}곳) → 구역 {len(out)}/{len(zs)}곳 · 조건별 {dict(tc)} (9=비교 단지 부족)', flush=True)
     vs = sorted(v['v84'] for v in out.values())
