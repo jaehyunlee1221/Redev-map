@@ -43,11 +43,13 @@ def collect(minutes=20):
                 r = S.get(BASE + path, params=q, timeout=40); r.raise_for_status(); r.encoding = 'utf-8'; return r.text
             except Exception as e: x = e; time.sleep(2 * k + 1)
         raise x
-    L, pg = {}, 1
+    L, pg, miss = {}, 1, 0
     while pg <= 40:
         R = rows(get('/cleanup/bsnssttus/lscrMainIndx.do', cpage=pg, pageSize=100))
         new = [r for r in R if r[0] not in L]
+        if not new and miss < 3: miss += 1; time.sleep(5 * miss); continue  # 가끔 중간 쪽이 빈 채로 옴 → 몇 번 다시 받아 보고 끝으로 봄
         if not new: break
+        miss = 0
         L.update({r[0]: r for r in new}); pg += 1
     if len(L) < 500: raise RuntimeError(f'정보몽땅 사업장 목록이 {len(L)}곳뿐')
     todo = [r for u, r in L.items() if not any(w in r[5] for w in DEAD) and (u not in have or time.time() - have[u]['d'] > DAYS * 86400 or have[u].get('s') != r[5])]
