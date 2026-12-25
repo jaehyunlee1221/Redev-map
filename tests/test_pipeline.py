@@ -253,7 +253,7 @@ def test_value(tmp_path, monkeypatch):
 
 
 def test_invest_latest_same_size(tmp_path, monkeypatch):
-    """매수는 가장 최근 거래가 기본, 전세는 같은 건물·같은 전용(±3㎡) 최근 것, 완공 가치는 같은 평형 최근 거래가"""
+    """매수는 가장 최근 거래가 기본, 전세는 같은 건물·같은 전용(±3㎡) 최근 것, 완공 가치는 같은 평형 최근 거래 중간값"""
     import json
     from datetime import date
     from pipeline import invest, value
@@ -283,7 +283,7 @@ def test_invest_latest_same_size(tmp_path, monkeypatch):
     monkeypatch.setattr(value, 'rd', lambda *a: [])
     value.main()
     v = json.loads((tmp_path / 'zvalue.json').read_text())['z']['0']
-    assert v['v84'] == 160000 and v['v59'] == 120000  # 같은 평형 가장 최근 거래
+    assert v['v84'] == 155000 and v['v59'] == 120000  # 같은 평형 최근 거래들의 중간값
     invest.main()
     z = json.loads((tmp_path / 'zinvest.json').read_text())['z']['0']
     assert z['pr'] == 35000 and z['ex'] == 60 and z['la'] == 30 and z['js'] == 25000 and z['gj'] == 3000000
@@ -351,7 +351,7 @@ def test_irr_size_gj():
     f = flows(40000, 20000, 58300, 135000, 11.9)
     assert abs(sum(c for _, c in f) - (135000 - 40000 * 1.011 - 58300)) < 1e-6 and 0.06 < irr(f) < 0.08
     assert 0.015 < irr(flows(40000, 20000, 58300, 135000, 11.9, .02)) - irr(f) < 0.05
-    assert size_adj(2000, 50, .2) == 3 ** .2 and size_adj(None, 50, .2) == 1
+    assert size_adj(2000, 50, .2) == 1.5 ** .2 and size_adj(None, 50, .2) == 1
     P = N(gh={'a': [100, 200]}, gy=[2014, 2017]); p = dict(p='a', gj=400)
     assert gj_at(P, p, 2015) == 100 and gj_at(P, p, 2017) == 200 and gj_at(P, p, 2010) == 100
     assert gj_at(P, p, YEAR) == 400 and 200 < gj_at(P, p, 2021) < 400

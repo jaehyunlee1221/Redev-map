@@ -2,7 +2,7 @@
   - 신축 = 준공 10년 이내, 최근 24개월 매매, 전용 59~114㎡ (계약 해제 제외)
   - 단지 위치: 실거래의 법정동·지번 → 필지 대표점 (redev.Locator)
   - 단지 규모(세대수): 건축물대장(그 지번의 동별 세대수 합). 같은 구 안에서 세대수가 클수록 ㎡당 시세가 얼마나 높은지(탄력성 β)를 추정
-  - 같은 전용면적 기준: 단지마다 전용 59㎡형(55~64㎡)·84㎡형(80~89㎡)의 '가장 최근' 거래가
+  - 같은 전용면적 기준: 단지마다 전용 59㎡형(55~64㎡)·84㎡형(80~89㎡)의 최근 거래 5건을 지금 시세로 맞춘 중간값
   - 비교 단지: 가까운 순이 아니라 세대수를 먼저 봄 (pick 참고). 한강 건너 제외, 거리·규모 유사도로 가중 → 규모 보정
     (그 평형 거래가 없으면 ㎡당 중위 × 면적으로 대신). 단지를 하나씩 숨기고 맞혀 보는 검증 오차를 로그와 화면에 표시
   python -m pipeline.value  → site/data/zvalue.json {meta, z: {구역 index: {v59, v84, ppm, n, comps: [[단지, 거리m, 준공, 84 최근가, 84 거래월, 세대, 59 최근가, 59 거래월]]}}}"""
@@ -12,9 +12,16 @@ from datetime import date
 from .common import RAW, OUT, rd
 from .redev import Locator
 from .metrics import pnu_of, num
+from .index import build as price_index
 
 M2 = lambda y: (111320 * math.cos(math.radians(y)), 110540)
 BANDS = {59: (55, 64), 84: (80, 89)}  # 전용면적 평형 구간 (㎡)
+
+
+def recent(band, now, n=5):
+    """같은 평형의 최근 거래 n건을 지금 시세로 맞춘 중간값 → (가장 최근 연월, 쓴 거래 수, 금액). 1건만 쓰면 층·급매에 흔들려서 (검증 오차 7.4% → 6.1%)"""
+    L = sorted(band, reverse=True)[:n]
+    return L[0][0], len(L), round(statistics.median(x[2] * now(x[0]) for x in L) / 100) * 100
 
 
 def complexes(loc):
@@ -31,12 +38,14 @@ def complexes(loc):
             if r.get('cdealType') or not (55 <= ar <= 114) or t.year - by > 10: continue
             agg[(p.parent.name, r['umdNm'], r['jibun'], r['aptNm'], by)].append((int(p.stem), int(r.get('dealDay') or 0), amt, ar))
     out, hh = [], {}
+    now = price_index('rtms')  # 구별 실거래 지수로 지금 시세에 맞춤
     for (sgg, umd, jb, nm, by), v in agg.items():
         if not v: continue
+        p5 = sgg
         last = {}
         for b, (lo, hi) in BANDS.items():  # 같은 평형의 가장 최근 거래
             band = [x for x in v if lo <= x[3] < hi]
-            if band: last[b] = max(band)[:3]  # (연월, 일, 금액)
+            if band: last[b] = recent(band, lambda ym: now(p5, ym))  # (연월, 거래 수, 금액)
         v = [a / ar for _, _, a, ar in v]
         xy, _ = loc.find(gu.get(sgg), f'{umd} {jb}')
         if not xy: continue
@@ -79,8 +88,9 @@ def north(x, y):  # 한강 북쪽인지 (강 건너 단지는 가까워도 시�
 
 
 def size_adj(zh, hh, beta):
-    """단지 규모 보정 배율 (구역 계획 세대 vs 비교 단지). 세대수 차이는 3배까지만 반영 → β 0.2에서 최대 ±25% 정도"""
-    return min(max(zh / hh, 1 / 3), 3) ** beta if zh and hh and beta else 1.0
+    """단지 규모 보정 배율 (구역 계획 세대 vs 비교 단지). 세대수 차이는 1.5배까지만 반영 → 최대 ±8% 정도.
+    단지를 숨기고 맞힌 검증(464건, 2026-12): 3배까지 반영하면 비교 단지보다 훨씬 큰 곳을 5~8% 비싸게 봄, 1.5배면 -1%"""
+    return min(max(zh / hh, 1 / 1.5), 1.5) ** beta if zh and hh and beta else 1.0
 
 
 def small_table(cs, beta):
@@ -189,7 +199,7 @@ def main():
         # [단지, 거리, 준공, 84 최근가, 84 월, 세대, 59 최근가, 59 월, 가중치, 규모 보정] — 지도에서 단지를 빼고 다시 계산할 수 있게
         o['comps'] = [[c['n'], round(d), c['by'], lp(c, 84)[1], lp(c, 84)[0], c['hh'], lp(c, 59)[1], lp(c, 59)[0], round(w * 1e6), round(adj(c), 3)] for d, c, w in sorted(S, key=lambda t: -t[2])]
         out[str(i)] = o
-    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 가장 최근 매매가(24개월 안). 거리(가까울수록 크게)와 규모 유사도로 가중한 기하평균',
+    meta = dict(basis='준공 10년 이내 단지 중 세대수가 충분하고 규모가 비슷한 곳(기본 300세대 이상, 3km 안, 한강 건너 제외)의 같은 평형 최근 매매 5건을 지금 시세로 맞춘 중간값(24개월 안). 거리(가까울수록 크게)와 규모 유사도로 가중한 기하평균',
                 n_complex=len(cs), beta=round(beta, 3), n_beta=nb, asof=str(date.today()), bt=bt.get('지금'))
     (OUT / 'zvalue.json').write_text(json.dumps(dict(meta=meta, z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f'신축 비교 단지 {len(cs)}곳 (세대수 확인 {sum(1 for c in cs if c["hh"])}, 300세대+ {sum(1 for c in cs if (c["hh"] or 0) >= 300)}) · β={beta:.3f} (단지 {nb}곳) → 구역 {len(out)}/{len(zs)}곳 · 조건별 {dict(tc)} (9=비교 단지 부족)', flush=True)

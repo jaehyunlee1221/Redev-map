@@ -6,7 +6,7 @@
   python -m pipeline.listings          (listings.bat / 예약 작업이 실행)
   - 빌라: 봇의 villa.sqlite3를 읽어 위치(위도·경도)가 구역 경계 안인 매물만. 파일이 없으면 아파트만 올림
   매물 한 줄: [단지, 전용㎡, 층, 동, 호가 만원, 처음 본 날, 처음 호가, 인하 횟수, 마지막 인하일, 매물 번호]
-  빌라는 뒤에 [준공연도, 대지지분㎡, 경계 근처면 1, 1(빌라 표시), 낀 보증금 만원, 공시가격 만원, 공시연도, 대지지분이 대지권등록부 값이면 1]이 더 붙음"""
+  빌라는 뒤에 [준공연도, 대지지분㎡, 경계 근처면 1(추정 경계면 2), 1(빌라 표시), 낀 보증금 만원, 공시가격 만원, 공시연도, 대지지분이 대지권등록부 값이면 1]이 더 붙음"""
 import base64, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -75,7 +75,7 @@ def same_floor(a, b):
 
 def villa_by_zone(V, polys, edge=.0002):
     """polys [(구역 이름표, shapely 경위도 경계, 추정 경계인가)] → {이름표: 매물들(싼 순)}
-    위치가 경계 안이거나 바깥 약 20m까지. 경계 앞뒤 20m와 추정 경계는 '경계 근처' 표시 (네이버 좌표가 조금 어긋남). 같은 자리·면적·층을 여러 중개사가 올리면 가장 싼 것만"""
+    위치가 경계 안이거나 바깥 약 20m까지. 경계 앞뒤 20m와 추정 경계는 '경계 근처' 표시 (네이버 좌표가 조금 어긋남). 같은 자리(또는 같은 값)·면적·층을 여러 중개사가 올리면 가장 싼 것만"""
     from shapely import STRtree, points
     out, seen = {}, {}
     if not V or not polys: return out
@@ -83,11 +83,12 @@ def villa_by_zone(V, polys, edge=.0002):
     for a, b in sorted(zip(*STRtree([p for _, p, _ in polys]).query(points([(r['lng'], r['lat']) for r in V]), predicate='dwithin', distance=edge))):
         r, (z, g, ap) = V[a], polys[b]
         fl, k = str(r['floor'] or ''), (z, round(r['lat'], 4), round(r['lng'], 4), round(r['area'], 1))
-        if any(same_floor(fl, f) for f in seen.setdefault(k, [])): continue
-        seen[k].append(fl)
+        ks = [k, (z, r['price'], round(r['area'], 1))]  # 좌표가 조금 달라도 같은 구역에서 값·면적·층이 같으면 같은 집
+        if any(same_floor(fl, f) for q in ks for f in seen.setdefault(q, [])): continue
+        for q in ks: seen[q].append(fl)
         y = re.match(r'(19|20)\d\d', str(r['built'] or ''))
         land = r['land'] if r['land'] and r['land'] <= r['area'] * 1.2 else None  # 네이버 대지면적은 건물 전체 땅인 경우가 많아 지분처럼 보이는 값만
-        near = ap or g.boundary.distance(points(r['lng'], r['lat'])) < edge
+        near = 2 if ap else g.boundary.distance(points(r['lng'], r['lat'])) < edge
         out.setdefault(z, []).append([str(r['name'] or r['type'] or '빌라')[:20], round(r['area'], 2), fl, str(r['bldg'] or ''), r['price'], r['first_seen'], r['first_price'] or r['price'],
                                       r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0, None, None, 0])
     return out
