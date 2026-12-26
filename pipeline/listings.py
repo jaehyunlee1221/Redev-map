@@ -87,15 +87,18 @@ def same_floor(a, b):
     return x == y or not x or not y or (x in '저중고') != (y in '저중고')
 
 
-def villa_by_zone(V, polys, edge=.0002):
+def villa_by_zone(V, polys, edge=.0002, home=None):
     """polys [(구역 이름표, shapely 경위도 경계, 추정 경계인가)] → {이름표: 매물들(싼 순)}
-    위치가 경계 안이거나 바깥 약 20m까지. 경계 앞뒤 20m와 추정 경계는 '경계 근처' 표시 (네이버 좌표가 조금 어긋남). 같은 자리(또는 같은 값)·면적·층을 여러 중개사가 올리면 가장 싼 것만"""
+    home {매물 번호: 필지 경계}가 있으면 그 필지가 절반 넘게 들어간 구역만 (2026-12-26: 20m 밖까지 넣던 때는 43%가 구역 밖 집이었음).
+    12번 칸: 0 안, 1 필지를 몰라 확인 필요, 2 추정 경계 안, 3 추정 경계 바로 밖 20m (경계가 고시되면 들어갈 수도 있음). 필지를 모르면: 위치가 경계 안이거나 바깥 약 20m까지. 경계 앞뒤 20m와 추정 경계는 '경계 근처' 표시 (네이버 좌표가 조금 어긋남). 같은 자리(또는 같은 값)·면적·층을 여러 중개사가 올리면 가장 싼 것만"""
     from shapely import STRtree, points
     out, seen = {}, {}
     if not V or not polys: return out
     V = sorted(V, key=lambda r: r['price'])
     for a, b in sorted(zip(*STRtree([p for _, p, _ in polys]).query(points([(r['lng'], r['lat']) for r in V]), predicate='dwithin', distance=edge))):
         r, (z, g, ap) = V[a], polys[b]
+        h = (home or {}).get(str(r['article_no'])); inn = h.intersection(g).area >= h.area / 2 if h is not None else None
+        if inn is False and not ap: continue
         fl, k = str(r['floor'] or ''), (z, round(r['lat'], 4), round(r['lng'], 4), round(r['area'], 1))
         ks = [k, (z, r['price'], round(r['area'], 1))]  # 좌표가 조금 달라도 같은 구역에서 값·면적·층이 같으면 같은 집
         w = flags(r.get('desc')) | (128 if r.get('tenant') else 0)  # 128 = 설명에 세입자·전세 낌
@@ -103,7 +106,7 @@ def villa_by_zone(V, polys, edge=.0002):
         if dup is not None: dup[18] |= w; continue  # 같은 집을 올린 다른 중개사가 근생이라고 밝혔으면 그것도 붙임
         y = re.match(r'(19|20)\d\d', str(r['built'] or ''))
         land = r['land'] if r['land'] and r['land'] <= r['area'] * 1.2 else None  # 네이버 대지면적은 건물 전체 땅인 경우가 많아 지분처럼 보이는 값만
-        near = 2 if ap else g.boundary.distance(points(r['lng'], r['lat'])) < edge
+        near = (3 if inn is False else 2) if ap else 0 if inn else g.boundary.distance(points(r['lng'], r['lat'])) < edge
         out.setdefault(z, []).append([str(r['name'] or r['type'] or '빌라')[:20], round(r['area'], 2), fl, str(r['bldg'] or ''), r['price'], r['first_seen'], r['first_price'] or r['price'],
                                       r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0, None, None, 0, w, re.sub(r'\s+', ' ', str(r.get('desc') or '')).strip()[:60]])
         for q in ks: seen[q].append((fl, out[z][-1]))
@@ -181,7 +184,10 @@ def main():
         from shapely.geometry import shape
         zp = requests.get(SITE + 'data/zonepoly.geojson', timeout=120).json()['features']
         pl = [(f"{P[f['properties']['zi']]['gu']}|{P[f['properties']['zi']]['n']}", shape(f['geometry']).buffer(0), bool(f['properties'].get('approx'))) for f in zp if f['properties'].get('zi') is not None]
-        vz = villa_by_zone(V, pl)
+        from .unit import homes
+        try: H = homes(V)
+        except Exception as e: H = {}; print('매물 필지를 못 찾음:', str(e)[:150], flush=True)
+        vz = villa_by_zone(V, pl, home=H)
         for z, v in vz.items(): out[z] = out.get(z, []) + v
         send(out)  # 먼저 올리고, 대지지분·공시가격은 받은 뒤 다시 올림
         from .unit import enrich
@@ -193,7 +199,7 @@ def main():
                 e = E.get(r[9])
                 if e: r[11], r[15], r[16], r[17] = e[0] or r[11], e[1], e[2], int(bool(e[0])); r[18] |= e[3]
         A = [r[18] for v in vz.values() for r in v]
-        print(f'빌라 매물 {len(V)}건 중 정비구역 안 {len(A)}건 ({len(vz)}곳) · 경고: ' + ', '.join(f'{n} {sum(bool(a & b) for a in A)}' for b, n in ((1, '설명에 근생'), (32, '대장상 주택층 아래'), (64, '공시가격 없음'), (2, '임대사업자 승계'), (4, '현금청산'), (8, '위반건축물'), (16, '무허가'))), flush=True)
+        print(f'빌라 매물 {len(V)}건 중 정비구역 안 {len(A)}건 ({len(vz)}곳) · 경고: ' + ', '.join(f'{n} {sum(bool(a & b) for a in A)}' for b, n in ((1, '설명에 근생'), (32, '대장상 주택층 아래'), (64, '공시가격 없음'), (2, '임대사업자 승계'), (4, '현금청산'), (8, '위반건축물'), (16, '무허가'), (256, '대장에 없는 면적'))) + f" · 추정 경계 바로 밖 {sum(r[12] == 3 for v in vz.values() for r in v)}건", flush=True)
     elif V is None: print('빌라 기록(villa.sqlite3)이 아직 없음 → 아파트만', flush=True)
     send(out)
     print(f'네이버 매물 {len(R)}건 중 정비구역 안 {sum(map(len, out.values()))}건 ({len(out)}/{len(Z)}곳) 올림', flush=True)

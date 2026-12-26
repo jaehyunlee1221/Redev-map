@@ -837,3 +837,20 @@ def test_bad_ba():
     z = lambda ba, bh, pf=None, t='주택정비형 재개발': bad_ba(dict(ba=ba, bh=bh, pf=pf, t=t))
     assert z(933.62, 1456, 270) and z(6389, 1423, 300) and z(1231980, 4099, None, '공동주택재건축')
     assert not z(61000, 1456, 270) and not z(14922, 654, 206, '도시정비형 재개발') and not z(1237, 128, 1334, '도시정비형 재개발') and not z(24729, 103, 127, '공동주택재건축') and not z(None, 500)
+
+
+def test_villa_by_parcel(tmp_path):
+    """필지가 구역에 절반 넘게 들어간 매물만. 고시 경계 바로 밖은 버리고, 추정 경계 바로 밖은 3으로 표시"""
+    from shapely.geometry import box
+    from pipeline.listings import villa_by_zone
+    r = lambda no, x: dict(article_no=no, name='빌라', type='빌라', lat=37.505, lng=x, area=40 + int(no), floor='2/4', bldg='', price=30000, first_seen='2026-12-24', first_price=0, cuts=0, last_cut=None, built='1995', land=None, warranty=None)
+    V = [r('1', 127.0099), r('2', 127.0101), r('3', 127.01005)]
+    H = {'1': box(127.0098, 37.5049, 127.00995, 37.5051), '2': box(127.01002, 37.5049, 127.0102, 37.5051)}
+    f = lambda ap: {q[9]: q[12] for q in villa_by_zone(V, [('z', box(127.0, 37.5, 127.01, 37.51), ap)], home=H).get('z', [])}
+    assert f(False) == {'1': 0, '3': 1} and f(True) == {'1': 2, '2': 3, '3': 2}
+
+
+def test_nosize():
+    from pipeline.unit import nosize
+    H = {'a': dict(u=[[45.47, 4, 1, 2026, 20]]), 'b': dict(u=[])}
+    assert nosize(dict(area=32.95), ['a'], H) == 256 and nosize(dict(area=45.5), ['a'], H) == 0 and nosize(dict(area=32), ['b'], H) == 0 and nosize(dict(area=32), ['없음'], H) == 0

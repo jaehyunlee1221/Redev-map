@@ -580,12 +580,17 @@ def main():
     attach(feats, loc)
     add_notices(feats, loc)
     drop_ba(feats)
+    from .rules import REG
+    for gu, key, v in REG.get('zone_fix') or []:
+        hit = [f['properties'] for f in feats if f['properties'].get('gu') == gu and key.replace(' ', '') in f"{f['properties'].get('n')} {f['properties'].get('a')}".replace(' ', '')]
+        for p in hit: p.update(v)
+        print(f'발표 자료로 고침: {key} {len(hit)}곳', flush=True)
     fixed = check_polys(polys, feats, n0, _za())
     fill_polys(polys, feats, ps, loc, _za(), n0)
     fit_blocks(polys, feats, loc, _za(), n0)
     from .permit import shares
     print(f'토지거래허가구역 확인: 경계가 있는 구역 {shares(feats, polys, loc)}곳', flush=True)
-    from .rules import mark, REG
+    from .rules import mark
     sg = {g: c[:5] for (g, _), c in loc.dong.items()}
     for f in feats:  # 매수 제한·토지거래허가 표시 (지도 팝업·투자 추천)
         pr = f['properties']; s = sg.get(pr.get('gu'), '11')  # 정비사업 출처가 모두 서울시라 구를 모르면 서울로

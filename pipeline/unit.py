@@ -75,6 +75,12 @@ def doubt(r, ks, have):
     return 32 if f < min(u[1] for u in F) and not any(u[1] == f for u in A) else 0
 
 
+def nosize(r, ks, have):
+    """256 = 그 건물(과 둘레 필지)의 공동주택 공시가격에 이 전용면적(±2㎡)의 집이 없음: 면적을 잘못 적었거나, 통매매·쪼갠 방·다른 건물. 매물 10,714건 중 299건 (2026-12-26)"""
+    if not ks or any(k not in have for k in ks) or not have[ks[0]]['u'] or not r.get('area'): return 0
+    return 0 if any(abs(u[0] - r['area']) <= 2 for k in ks for u in have[k]['u']) else 256
+
+
 def parcels(V, near=1.5e-4):
     """매물들 → {매물 번호: [지번(PNU) …]} 위치가 들어간 필지 먼저, 그다음 약 15m 안 가까운 순 3곳"""
     from shapely import STRtree, points
@@ -90,6 +96,25 @@ def parcels(V, near=1.5e-4):
         for r in L:
             pt = points(r['lng'], r['lat'])
             out[str(r['article_no'])] = [N[i] for _, i in sorted((G[i].distance(pt), i) for i in t.query(pt, predicate='dwithin', distance=near))][:4]
+    return out
+
+
+def homes(V):
+    """매물들 → {매물 번호: 필지 경계}. 이름에 적힌 지번이 100m 안에 있으면 그 필지, 아니면 위치가 들어간 필지 (구역 안팎을 필지로 가르는 데 씀)"""
+    from shapely import STRtree, points
+    from shapely.geometry import shape
+    by, out = {}, {}
+    for r in V: by.setdefault(str(r['dong_code']), []).append(r)
+    for d, L in by.items():
+        f = SEED / d[:5] / f'{d}_parcels.json.gz'
+        if not f.exists(): continue
+        F = json.loads(gzip.open(f).read())
+        G = [shape(p['geometry']) for p in F]; N = {p['properties']['pnu']: i for i, p in enumerate(F)}; t = STRtree(G)
+        for r in L:
+            pt = points(r['lng'], r['lat']); m = re.search(r'\((\d{1,4})(?:-(\d{1,4}))?[,)]', str(r['name'] or ''))
+            i = N.get(f'{d}1{int(m[1]):04d}{int(m[2] or 0):04d}') if m else None
+            if i is None or G[i].distance(pt) > .001: i = next(iter(t.query(pt, predicate='within')), None)
+            if i is not None: out[str(r['article_no'])] = G[i]
     return out
 
 
@@ -127,7 +152,7 @@ def enrich(V, minutes=40):
             if p: return n, p
     with ThreadPoolExecutor(4) as ex: out = dict(x for x in ex.map(one, V) if x)
     for r in V:
-        n = str(r['article_no']); d = doubt(r, where.get(n, []), have)
+        n = str(r['article_no']); d = doubt(r, where.get(n, []), have) | nosize(r, where.get(n, []), have)
         if n in out or d: out[n] = (*out.get(n, (None, None, None)), d)
     CACHE.parent.mkdir(exist_ok=True)
     with gzip.open(CACHE, 'wt', encoding='utf-8') as f: json.dump(have, f, separators=(',', ':'))
