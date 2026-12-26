@@ -98,7 +98,7 @@ def villa_by_zone(V, polys, edge=.0002):
         r, (z, g, ap) = V[a], polys[b]
         fl, k = str(r['floor'] or ''), (z, round(r['lat'], 4), round(r['lng'], 4), round(r['area'], 1))
         ks = [k, (z, r['price'], round(r['area'], 1))]  # 좌표가 조금 달라도 같은 구역에서 값·면적·층이 같으면 같은 집
-        w = flags(r.get('desc'))
+        w = flags(r.get('desc')) | (128 if r.get('tenant') else 0)  # 128 = 설명에 세입자·전세 낌
         dup = next((o for q in ks for f, o in seen.setdefault(q, []) if same_floor(fl, f)), None)
         if dup is not None: dup[18] |= w; continue  # 같은 집을 올린 다른 중개사가 근생이라고 밝혔으면 그것도 붙임
         y = re.match(r'(19|20)\d\d', str(r['built'] or ''))

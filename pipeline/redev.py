@@ -400,6 +400,20 @@ def sane(a, pr):
     return a if a and ((pr.get('bh') or 0) < 100 or 60 <= pr['bh'] / (a / 1e4) <= 1500) else None
 
 
+def bad_ba(p):
+    """정보몽땅에 적힌 구역 면적이 계획 세대수·용적률과 말이 안 되는가 (자릿수를 틀리거나 일부 필지만 적은 것). 세대당 연면적 85㎡로 잡아 계획 용적률의 1.3배를 넘거나(모르면 주택 350%, 도시정비형 1,300%), ha당 40세대 미만이면서 용적률의 1/4도 안 되면 틀린 값"""
+    a, h, f = p.get('ba'), p.get('bh') or 0, p.get('pf') or 0
+    if not a or h < 100: return False
+    x = h * 85 / a * 100
+    return x > ((max(f, 500) if f else 1300) if '도시정비' in (p.get('t') or '') or p.get('c') else f if 100 <= f <= 600 else 350) * 1.3 or (h / a * 1e4 < 40 and (not f or x < f / 4))
+
+
+def drop_ba(feats):
+    B = [f['properties'] for f in feats if bad_ba(f['properties'])]
+    print(f"면적 오기 버림 {len(B)}곳 {[f"{p['n']} {p['ba']}㎡ {p.get('bh')}세대" for p in B]}", flush=True)
+    for p in B: p.pop('ba')
+
+
 def check_polys(polys, feats, n0, areas):
     """찾은 경계가 고시 면적과 다르면(0.7배 미만·1.35배 초과) 필지를 다시 모아 면적을 맞추게 하고(fit_blocks),
     옆에 붙은 옛 정비구역(이미 새 아파트)이 한 덩어리로 잡히는 일이 많음.
@@ -565,6 +579,7 @@ def main():
     from .cleanup import attach
     attach(feats, loc)
     add_notices(feats, loc)
+    drop_ba(feats)
     fixed = check_polys(polys, feats, n0, _za())
     fill_polys(polys, feats, ps, loc, _za(), n0)
     fit_blocks(polys, feats, loc, _za(), n0)

@@ -829,3 +829,11 @@ def test_local_new_price():
         cs.append(dict(n=str(k), x=127.05 + random.uniform(-.03, .03), y=37.55 + random.uniform(-.02, .02), by=Y - a, hh=500, sgg=str(k % 5), loc=(6., 15.5), last={84: (202601, 5, p)}))
     v, n = Local(cs).at(127.05, 37.55, 500, 84, (6., 15.5))
     assert abs(v / 95000 - 1) < .03 and n == 25
+
+
+def test_bad_ba():
+    """정보몽땅 면적 오기: 자릿수를 틀린 값은 버리고, 고밀 도심 사업·용적률이 잘못 적힌 역세권은 남김"""
+    from pipeline.redev import bad_ba
+    z = lambda ba, bh, pf=None, t='주택정비형 재개발': bad_ba(dict(ba=ba, bh=bh, pf=pf, t=t))
+    assert z(933.62, 1456, 270) and z(6389, 1423, 300) and z(1231980, 4099, None, '공동주택재건축')
+    assert not z(61000, 1456, 270) and not z(14922, 654, 206, '도시정비형 재개발') and not z(1237, 128, 1334, '도시정비형 재개발') and not z(24729, 103, 127, '공동주택재건축') and not z(None, 500)
