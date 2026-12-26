@@ -54,7 +54,7 @@ def stage_gaps():
 
 def remain_years(p, step, rem=None):
     si = p.get('si', -1)
-    if p.get('c') in SMALL: return SMALL_Y.get(si, 4.0)
+    if p.get('c') in SMALL + ('모아타운',): return SMALL_Y.get(si, 4.0)
     if si >= 8: return 0
     if p.get('c') == '도심복합':  # 정부·LH가 밝힌 착공 목표 (없으면 단계로 가정). 지금까지는 목표보다 늦어지는 편
         return round((max(p['cp'] - date.today().year, 0) if p.get('cp') else 1 if si >= 6 else 6 if p.get('ds') == 0 else 5 if p.get('ds') == 1 else 4) + BUILD_Y, 1)
@@ -226,7 +226,7 @@ def main():
         for _, r, _ in box_('silv'):  # 이 구역에 지어지는 새 아파트의 입주권·분양권 실거래 (완공 후 가치와 비교용)
             e = num(r['excluUseAr']); u = 59 if 56 <= e <= 62 else 84 if 81 <= e <= 86 else 0
             if u: silv[str(i)][u].append((r['_ym'], num(r['dealAmount'])))
-        if p.get('si', -1) >= 7 or p.get('c') in ('모아타운', '역세권활성화', '역세권안심주택'): continue
+        if p.get('si', -1) >= 7 or p.get('c') in ('역세권활성화', '역세권안심주택'): continue
         when = lambda r: (r['_ym'], int(r.get('dealDay') or 0))
 
         def rows(kind, rk):

@@ -876,3 +876,11 @@ def test_drop_twins():
     F = [f('통계'), f('구산역세권 긴 이름', '역촌동 13-1번지 일원'), f('구산역세권', bh=100), f('다른 곳', '역촌동 20')]
     drop_twins(F, 1)
     assert [x['properties']['n'] for x in F] == ['통계', '구산역세권', '다른 곳']
+
+
+def test_moatown_money_and_rights_dates():
+    from pipeline import invest, rules
+    assert invest.remain_years({'c': '모아타운', 'si': 0}, None) == invest.SMALL_Y[0]
+    assert rules.rights_date({'gu': '광진구', 'n': '자양2동 649번지 일대 모아타운'}) == '2024-05-03'
+    assert rules.rights_year({'gu': '구로구', 'n': '개봉 7구역'}) == 2023
+

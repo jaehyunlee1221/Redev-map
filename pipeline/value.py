@@ -323,6 +323,9 @@ def loc_test(R):
     return dict(전=q(lambda r: 0), 후=q(lambda r: K[r[3]][0] * r[1] + K[r[3]][1] * r[2]))
 
 
+MOA_HH = 200  # 모아타운은 통째로 한 단지가 아니라 조합별로 지어짐 (서울 가로주택 중위 166세대) → 대단지 값으로 보지 않음
+
+
 def main():
     loc = Locator()
     al = complexes(loc)
@@ -343,6 +346,7 @@ def main():
         x, y = f['geometry']['coordinates']
         pr = f['properties']
         zh = pr.get('bh') or pr.get('pu') or (round(pr['ba'] * 2.5 * 0.8 / 95) if pr.get('ba') else None)  # 계획 세대 (없으면 면적×용적률 250%로 추정)
+        if pr.get('c') == '모아타운' and zh: zh = min(zh, MOA_HH)
         sgg = code.get(pr.get('gu'))
         S, tier = pick(x, y, zh, cs, sgg=sgg)
         if not S: continue
