@@ -87,18 +87,41 @@ def same_floor(a, b):
     return x == y or not x or not y or (x in '저중고') != (y in '저중고')
 
 
+ZNAME = re.compile(r'^([가-힣]{2,6}(?:\d동)?)\s*제?(\d{1,2}(?:-\d{1,2})?)(?=\s|구역|주택|재정비|$)')
+
+
+def said_zone(desc, names):
+    """중개사가 설명에 적은 구역 이름 → 이름표. names {(동네, 번호): 이름표}. '옆·인근' 같은 말이 있으면 안 봄"""
+    d = re.sub(r'\s+', '', str(desc or ''))
+    if re.search(r'옆|인근|근처|인접|부근|주변|맞은편', d): return None
+    for (a, b), z in names.items():
+        m = re.search(re.escape(a) + r'제?(\d{1,2}(?:[-의]\d{1,2})?)(?:구역|재개발|촉진)', d)
+        if m and m[1].replace('의', '-') == b: return z
+    return None
+
+
 def villa_by_zone(V, polys, edge=.0002, home=None):
     """polys [(구역 이름표, shapely 경위도 경계, 추정 경계인가)] → {이름표: 매물들(싼 순)}
     home {매물 번호: 필지 경계}가 있으면 그 필지가 절반 넘게 들어간 구역만 (2026-12-26: 20m 밖까지 넣던 때는 43%가 구역 밖 집이었음).
     12번 칸: 0 안, 1 필지를 몰라 확인 필요, 2 추정 경계 안, 3 추정 경계 바로 밖 20m (경계가 고시되면 들어갈 수도 있음). 필지를 모르면: 위치가 경계 안이거나 바깥 약 20m까지. 경계 앞뒤 20m와 추정 경계는 '경계 근처' 표시 (네이버 좌표가 조금 어긋남). 같은 자리(또는 같은 값)·면적·층을 여러 중개사가 올리면 가장 싼 것만"""
     from shapely import STRtree, points
-    out, seen = {}, {}
+    out, seen, moved = {}, {}, set()
     if not V or not polys: return out
     V = sorted(V, key=lambda r: r['price'])
+    G, N = {}, {}
+    for j, (z, g, _) in enumerate(polys):
+        G.setdefault(z, j); gu, _, n = z.partition('|'); m = ZNAME.match(n)
+        if m: N.setdefault(gu, {})[m[1], m[2]] = z
     for a, b in sorted(zip(*STRtree([p for _, p, _ in polys]).query(points([(r['lng'], r['lat']) for r in V]), predicate='dwithin', distance=edge))):
         r, (z, g, ap) = V[a], polys[b]
+        w2 = said_zone(r.get('desc'), N.get(z.partition('|')[0], {})) if ap == 1 else None
+        if w2 and w2 != z and polys[G[w2]][1].distance(points(r['lng'], r['lat'])) < .003:  # 추정 경계 안이지만 중개사는 300m 안의 다른 구역이라고 적음 → 그 구역으로 (2026-12-27 마천1 추정 경계가 마천3 매물을 가져가던 것)
+            if (a, w2) in moved: continue
+            moved.add((a, w2)); z, g, ap, said = w2, polys[G[w2]][1], 1, True
+        else: said = False
         h = (home or {}).get(str(r['article_no'])); inn = h.intersection(g).area >= h.area / 2 if h is not None else None
         if inn is False and not ap: continue
+        if said: inn = None
         fl, k = str(r['floor'] or ''), (z, round(r['lat'], 4), round(r['lng'], 4), round(r['area'], 1))
         ks = [k, (z, r['price'], round(r['area'], 1))]  # 좌표가 조금 달라도 같은 구역에서 값·면적·층이 같으면 같은 집
         w = flags(r.get('desc')) | (128 if r.get('tenant') else 0)  # 128 = 설명에 세입자·전세 낌
@@ -106,7 +129,7 @@ def villa_by_zone(V, polys, edge=.0002, home=None):
         if dup is not None: dup[18] |= w; continue  # 같은 집을 올린 다른 중개사가 근생이라고 밝혔으면 그것도 붙임
         y = re.match(r'(19|20)\d\d', str(r['built'] or ''))
         land = r['land'] if r['land'] and r['land'] <= r['area'] * 1.2 else None  # 네이버 대지면적은 건물 전체 땅인 경우가 많아 지분처럼 보이는 값만
-        near = 3 if inn is False else 2 if ap == 1 else 0 if inn else g.boundary.distance(points(r['lng'], r['lat'])) < edge
+        near = 2 if said else 3 if inn is False else 2 if ap == 1 else 0 if inn else g.boundary.distance(points(r['lng'], r['lat'])) < edge
         out.setdefault(z, []).append([str(r['name'] or r['type'] or '빌라')[:20], round(r['area'], 2), fl, str(r['bldg'] or ''), r['price'], r['first_seen'], r['first_price'] or r['price'],
                                       r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0, None, None, 0, w, re.sub(r'\s+', ' ', str(r.get('desc') or '')).strip()[:60]])
         for q in ks: seen[q].append((fl, out[z][-1]))

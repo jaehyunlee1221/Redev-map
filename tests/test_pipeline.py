@@ -639,9 +639,9 @@ def test_gongsi_appraise():
     assert gongsi.floor('지하1') == -1 and gongsi.floor('-1') == -1 and gongsi.floor('12층') == 12
     assert gongsi.match(us, 60, '3') == (30000, y) and gongsi.match(us, 60, '2') == (20000, y) and gongsi.match(us, 84, '2') is None
     b = dict(k='villa', pr=70000, ex=60, la=30, gj=4000000, by=1995)
-    assert appraise(dict(b, hp=30000)) == 60000 and appraise(dict(b, hp=30000, of=dict(kh=1.65))) == 49500 and appraise(dict(b, hp=50000)) == 70000
+    assert appraise(dict(b, hp=30000)) == 54000 and appraise(dict(b, hp=30000, kh=1.1)) == 33000 and appraise(dict(b, hp=50000)) == 70000
     assert 25200 < appraise(b) < 35000 and appraise(dict(k='apt', pr=120000, ex=84)) == 120000
-    r = calc(dict(b, hp=30000, yr=8, of=dict(r=90, s84=100000)), dict(v84=200000))
+    r = calc(dict(b, hp=30000, kh=2, yr=8, of=dict(r=90, s84=100000)), dict(v84=200000))
     assert r['right'] == 54000 and abs(r['total'] - (70000 - 54000 + 100000 + 1540)) < 1e-6 and abs(r['gain'] - 82460) < 1e-6
 
 
@@ -884,3 +884,21 @@ def test_moatown_money_and_rights_dates():
     assert rules.rights_date({'gu': '광진구', 'n': '자양2동 649번지 일대 모아타운'}) == '2024-05-03'
     assert rules.rights_year({'gu': '구로구', 'n': '개봉 7구역'}) == 2023
 
+
+def test_stage_k():
+    """감정가 배율: 사업이 진행될수록 공시가격에 기대가 붙으므로 낮아짐, 고시 배율은 초기에만"""
+    from pipeline.invest import stage_k
+    k = [stage_k({'si': s}) for s in (-1, 0, 1, 2, 3, 4, 5)]
+    assert k == sorted(k, reverse=True) and k[0] == 1.8 and k[-1] == 1.1
+    assert stage_k({'si': 0, 'of': {'kh': 2.5}}) == 2.0 and stage_k({'si': 4, 'of': {'kh': 2.5}}) == 1.1 and stage_k({'si': 4, 'c': '가로주택'}) == 1.5
+
+
+def test_said_zone_moves_only_from_rough():
+    """추정 경계가 옆 구역을 덮으면 중개사가 적은 구역으로 옮김. 고시 경계면 그대로"""
+    from shapely.geometry import box
+    from pipeline.listings import villa_by_zone
+    v = lambda n, d: dict(article_no=n, price=10000 + n, lat=37.505, lng=127.005 + n * 1e-4, area=40 + n, floor='1/3', name='', type='빌라', bldg='', first_seen='2026-12-24', first_price=0, cuts=0, last_cut=None, built='1990', land=None, warranty=0, desc=d)
+    V = [v(1, '마천3구역 급매'), v(2, '마천1구역 급매'), v(3, '마천3구역 옆')]
+    f = lambda ap: {z: sorted(r[9] for r in L) for z, L in villa_by_zone(V, [('송파구|마천1', box(127.0, 37.5, 127.01, 37.51), ap), ('송파구|마천3', box(127.0075, 37.5, 127.02, 37.51), 0)]).items()}
+    assert f(1) == {'송파구|마천1': ['2', '3'], '송파구|마천3': ['1']}
+    assert f(0) == {'송파구|마천1': ['1', '2', '3']}

@@ -270,7 +270,7 @@ def main():
         x = [j + len(reps) for j in x]; T = reps + T  # 맨 앞이 대표 매물 (지도의 기본 선택)
         t0 = T[0] if reps else T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=sum(c for _, c, _ in G), nj=sum(c for _, _, c in G), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
-                           pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
+                           pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), kh=stage_k(p), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
     villa_want()
     (OUT / 'gongsi_want.json').write_text(json.dumps(list(want)), encoding='utf-8')  # PC(collect.bat)가 이 목록을 보고 공시가격을 받음
     out = {k: out[k] for k in sorted(out, key=int)}
@@ -301,7 +301,16 @@ def main():
 
 # 지도 기본 가정과 같게. 정비계획 고시문(data/notices.json)의 종전자산 추정 방식:
 #   토지 = 공시지가 × 보정률(2.0~2.4) + 건물 / 빌라 = 공동주택 공시가격 × 보정률(1.65~2.5) / 재건축 아파트 = 시세 (공시가격이면 × 1.46)
-LAND, KH, KHA, RATIO, MEM, MEMA, BLD = 2.1, 2.0, 1.46, 100, 60, 71, 220  # MEM·MEMA: 조합원분양가/주변 신축 시세 % (재개발·재건축)
+LAND, KH, KHA, RATIO, MEM, MEMA, BLD = 2.1, 1.8, 1.46, 100, 60, 71, 220  # MEM·MEMA: 조합원분양가/주변 신축 시세 % (재개발·재건축)
+
+
+def stage_k(p):
+    """빌라 감정가 ÷ 지금 공시가격. 감정은 개발이익을 빼는데 공시가격은 사업이 진행될수록 기대가 붙어 오르므로 배율이 내려감.
+    2026-12-27 중개사가 설명에 적은 실제 감정가·프리미엄 24건: 사업시행인가 뒤 재개발 6구역 중위 1.1, 조합설립 1구역 1.5, 추진위 1구역 1.6, 가로주택 1.2·1.9. 초기는 2026년 고시 2곳(1.95·2.0)보다 조금 박하게"""
+    si, of = p.get('si', -1), p.get('of') or {}
+    if si <= 0: return min(of.get('kh', KH), 2.0)
+    if p.get('c') in SMALL: return 1.6 if si == 1 else 1.5
+    return {1: 1.6, 2: 1.4, 3: 1.25}.get(si, 1.1)
 
 
 def appraise(b):
@@ -311,7 +320,7 @@ def appraise(b):
     if b.get('at'):  # 재개발 구역 안 아파트: 공시가격 × 보정률과 구역 밖 비슷한 아파트 시세 중 낮은 쪽 (실거래가 이하)
         v = [x for x in (b['hp'] * of.get('kh', KHA) if b.get('hp') else None, b.get('oc')) if x]
         return min(v + [b['pr']]) if v else None
-    if b.get('hp'): a = b['hp'] * of.get('kh', KH)
+    if b.get('hp'): a = b['hp'] * b.get('kh', KH)
     elif b.get('la') and b.get('gj'):
         age = date.today().year - b['by'] if b.get('by') else 40
         a = b['la'] * b['gj'] * of.get('kl', LAND) / 1e4 + b['ex'] * 1.25 * BLD * max(0.1, 1 - age / 50)
