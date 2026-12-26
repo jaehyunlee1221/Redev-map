@@ -106,7 +106,7 @@ def villa_by_zone(V, polys, edge=.0002, home=None):
         if dup is not None: dup[18] |= w; continue  # 같은 집을 올린 다른 중개사가 근생이라고 밝혔으면 그것도 붙임
         y = re.match(r'(19|20)\d\d', str(r['built'] or ''))
         land = r['land'] if r['land'] and r['land'] <= r['area'] * 1.2 else None  # 네이버 대지면적은 건물 전체 땅인 경우가 많아 지분처럼 보이는 값만
-        near = (3 if inn is False else 2) if ap else 0 if inn else g.boundary.distance(points(r['lng'], r['lat'])) < edge
+        near = 3 if inn is False else 2 if ap == 1 else 0 if inn else g.boundary.distance(points(r['lng'], r['lat'])) < edge
         out.setdefault(z, []).append([str(r['name'] or r['type'] or '빌라')[:20], round(r['area'], 2), fl, str(r['bldg'] or ''), r['price'], r['first_seen'], r['first_price'] or r['price'],
                                       r['cuts'] or 0, r['last_cut'], str(r['article_no']), int(y[0]) if y else None, land, int(near), 1, r['warranty'] or 0, None, None, 0, w, re.sub(r'\s+', ' ', str(r.get('desc') or '')).strip()[:60]])
         for q in ks: seen[q].append((fl, out[z][-1]))
@@ -183,7 +183,7 @@ def main():
     if V:
         from shapely.geometry import shape
         zp = requests.get(SITE + 'data/zonepoly.geojson', timeout=120).json()['features']
-        pl = [(f"{P[f['properties']['zi']]['gu']}|{P[f['properties']['zi']]['n']}", shape(f['geometry']).buffer(0), bool(f['properties'].get('approx'))) for f in zp if f['properties'].get('zi') is not None]
+        pl = [(f"{P[f['properties']['zi']]['gu']}|{P[f['properties']['zi']]['n']}", shape(f['geometry']).buffer(0), 1 if f['properties'].get('approx') else 2 if f['properties'].get('sm') else 0) for f in zp if f['properties'].get('zi') is not None]
         from .unit import homes
         try: H = homes(V)
         except Exception as e: H = {}; print('매물 필지를 못 찾음:', str(e)[:150], flush=True)

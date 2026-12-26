@@ -414,6 +414,31 @@ def drop_ba(feats):
     for p in B: p.pop('ba')
 
 
+def small(polys, feats):
+    """고시 경계인데 고시 면적의 90%도 안 되면 sm=1: 경계가 일부 빠졌을 수 있어, 바로 바깥 매물을 '구역 밖'이라고 단정하지 않게 함"""
+    n = 0
+    for f in polys:
+        q = f['properties']; q.pop('sm', None); a = feats[q['zi']]['properties'].get('ba') if q.get('zi') is not None else None
+        if a and not q.get('approx') and shape(f['geometry']).area * 88300 * 110540 < .9 * a: q['sm'] = 1; n += 1
+    print(f'고시 면적보다 작은 경계 {n}곳', flush=True)
+
+
+def drop_twins(feats, n0):
+    """이름만 다르고 구·유형·면적·대표 지번이 같은 사업은 하나만 (세대수 등 정보가 많은 쪽). 통계 목록(n0 앞)은 건드리지 않음"""
+    at, out = {}, []
+    for i, f in enumerate(feats):
+        p = f['properties']; m = re.search(r'\d+(?:-\d+)?', re.sub(r'\d동', '동', p.get('a') or ''))
+        if i < n0 or not p.get('ba') or not m: continue
+        k = (p.get('gu'), p.get('c'), round(p['ba']), m[0])
+        if k in at:
+            a, b = at[k], i; w = lambda x: (len(feats[x]['properties']), -len(feats[x]['properties']['n']))
+            if w(b) > w(a): a, b = b, a
+            at[k] = a; out.append(b)
+        else: at[k] = i
+    if out: print(f"이름만 다른 같은 사업 {len(out)}곳 뺌 {[feats[i]['properties']['n'] for i in out]}", flush=True)
+    for i in sorted(out, reverse=True): del feats[i]
+
+
 def check_polys(polys, feats, n0, areas):
     """찾은 경계가 고시 면적과 다르면(0.7배 미만·1.35배 초과) 필지를 다시 모아 면적을 맞추게 하고(fit_blocks),
     옆에 붙은 옛 정비구역(이미 새 아파트)이 한 덩어리로 잡히는 일이 많음.
@@ -555,6 +580,7 @@ def main():
     feats += prog
     from .cleanup import sintong
     feats += sintong(feats, loc)
+    drop_twins(feats, n0)
     ps = lu_parcels(loc)
     print('토지이용계획 경계 필지:', {k: len(v) for k, v in ps.items()}, flush=True)
     polys, rep = zone_polys(feats[:n0], ps.get('정비', []), zone_areas())
@@ -587,8 +613,10 @@ def main():
         print(f'발표 자료로 고침: {key} {len(hit)}곳', flush=True)
     fixed = check_polys(polys, feats, n0, _za())
     fill_polys(polys, feats, ps, loc, _za(), n0)
+    from .permit import shares, fill
+    fill(polys, feats, loc)
     fit_blocks(polys, feats, loc, _za(), n0)
-    from .permit import shares
+    small(polys, feats)
     print(f'토지거래허가구역 확인: 경계가 있는 구역 {shares(feats, polys, loc)}곳', flush=True)
     from .rules import mark
     sg = {g: c[:5] for (g, _), c in loc.dong.items()}

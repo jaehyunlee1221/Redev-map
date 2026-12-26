@@ -854,3 +854,25 @@ def test_nosize():
     from pipeline.unit import nosize
     H = {'a': dict(u=[[45.47, 4, 1, 2026, 20]]), 'b': dict(u=[])}
     assert nosize(dict(area=32.95), ['a'], H) == 256 and nosize(dict(area=45.5), ['a'], H) == 0 and nosize(dict(area=32), ['b'], H) == 0 and nosize(dict(area=32), ['없음'], H) == 0
+
+
+def test_permit_spread():
+    """허가구역 줄이 더 많은 필지로만 번지고, 도로를 건너며, 다른 구역 필지는 넘지 않음"""
+    from shapely import STRtree
+    from shapely.geometry import box
+    from pipeline.permit import spread
+    G = [box(127 + i * 2e-4, 37.5, 127 + i * 2e-4 + 1.8e-4, 37.5002) for i in range(6)]
+    a = G[0].area * 88300 * 110540
+    r, u = spread(0, G, [3, 3, 3, 3, 2, 3], [False] * 6, STRtree(G), a * 4, 3)
+    assert .95 < r < 1.15 and u.contains(G[3].centroid) and not u.contains(G[4].centroid)
+    r, u = spread(0, G, [3] * 6, [False] * 6, STRtree(G), a * 2, 3, lambda b: b == 2)
+    assert .95 < r < 1.15 and not u.contains(G[2].centroid)
+    assert spread(0, G, [3] * 6, [False] * 6, STRtree(G), a * 2, 3)[1] is None
+
+
+def test_drop_twins():
+    from pipeline.redev import drop_twins
+    f = lambda n, a='역촌동 13-1', **k: dict(properties=dict(n=n, gu='은평구', c='역세권장기전세', ba=48018, a=a, **k))
+    F = [f('통계'), f('구산역세권 긴 이름', '역촌동 13-1번지 일원'), f('구산역세권', bh=100), f('다른 곳', '역촌동 20')]
+    drop_twins(F, 1)
+    assert [x['properties']['n'] for x in F] == ['통계', '구산역세권', '다른 곳']
