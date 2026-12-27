@@ -390,6 +390,9 @@ def add_notices(feats, loc=None):
         if xy: c = [f['properties'] for f in feats if f['properties'] in c and Point(f['geometry']['coordinates']).distance(Point(xy)) * 1e5 < 600]  # 이름만 비슷한 먼 구역은 뺌
         for p in c:
             p['of'] = {k: n[k] for k in ('r', 's59', 's84', 'kh', 'kl', 'py', 'mk', 'd', 'no', 'u', 'nw') if k in n}
+            if n.get('jo') and p.get('si', -1) < 2: p.update(s='조합설립', si=2, jo=n['jo'])  # 서울시 통계보다 앞서 구청이 알린 조합설립인가
+            if n.get('hh') and not p.get('pu'): p['pu'] = n['hh']; p.update({'pr': n['rh']} if n.get('rh') else {})
+            if n.get('ow'): p['ow'] = n['ow']  # 조합설립 때 구청이 밝힌 토지등소유자 수
             if n.get('ar'): p['ba'] = n['ar']  # 고시 면적이 사업 현황 자료보다 정확함
         hit.append(f"{n['m'].split('|')[0]}→{[p['n'] for p in c]}")
     print('고시문 사업성 추정 연결:', hit, flush=True)
@@ -582,6 +585,8 @@ def main():
     feats += sintong(feats, loc)
     from .rebuild import add as add_rebuild
     feats += add_rebuild(feats, loc)
+    from .cleanup import extra
+    feats += extra(feats, loc)
     drop_twins(feats, n0)
     ps = lu_parcels(loc)
     print('토지이용계획 경계 필지:', {k: len(v) for k, v in ps.items()}, flush=True)

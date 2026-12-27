@@ -15,6 +15,7 @@ from .common import RAW, OUT, SEED, rd
 FAR = [('제1종일반', 200), ('제2종일반', 250), ('제3종일반', 300), ('준주거', 400), ('일반상업', 600), ('준공업', 300)]  # 재건축 법적상한 용적률 (준주거·상업·준공업은 흔한 계획값)
 UNIT_M2, RENT = 120, .118   # 새 단지의 용적률 연면적/세대, 임대 비율: 서울 재건축 126곳 중위
 COST, UNDER, ETC, GEN, RENT_P = 270, 1.6, 1.3, .80, 330
+CEIL, TOP, CAP_MAX = 9000 / 3.3058, 13000 / 3.3058, 86  # 상한제 지역 분양가 천장(평당 9천만원), 이보다 비싼 새 아파트(평당 1.3억)는 공사비 1.25배(평당 약 1,110만원: 압구정 1,120~1,280만원), 상한제 지역에서 고시·보도된 비례율은 모두 86% 이하라 거기서 자름
 CAPPED, CAP_K = ('강남구', '서초구', '송파구', '용산구'), .77  # 분양가상한제 지역: 시세보다 훨씬 싸게 분양 → 고시 4곳(은마·잠실5·대치쌍용2·압구정3)에 맞춰 분양 수입을 0.77배로
 num = lambda s: float(re.sub(r'[^\d.]', '', str(s or '')) or 0)
 
@@ -81,8 +82,10 @@ def feas(ba, far, f0, n, pu, pr, v59, v84, ppm_old, k=1, mema=71):
     """→ (비례율 %, 세대당 종전가, 세대당 공급㎡)"""
     g = ba * far / 100 * .97; sup = g / pu; ppm = (v84 / 112 + v59 / 79) / 2
     rs = min(sup, 70); fl = g - pr * rs; mf = min(n * fl / max(pu - pr, 1), fl)
-    rev = k * ppm * (mf * mema / 100 + (fl - mf) * GEN) + pr * rs * RENT_P
-    cost = ba * far / 100 * UNDER * COST * ETC; val = ba * f0 / 100 * .8 * ppm_old
+    u, g_ = k * ppm * mema / 100, k * ppm * GEN; hi = ppm > TOP
+    if k < 1: u, g_ = min(u, CEIL), min(g_, CEIL)
+    rev = mf * u + (fl - mf) * g_ + pr * rs * RENT_P
+    cost = ba * far / 100 * UNDER * COST * (1.25 if hi else 1) * ETC; val = ba * f0 / 100 * .8 * ppm_old
     return (rev - cost) / val * 100, val / n, sup
 
 
@@ -135,7 +138,7 @@ def main():
         pu = p.get('pu') or p.get('bh') or round(ba * far / 100 / UNIT_M2); pr = p.get('pr') if p.get('pr') is not None else round(pu * RENT)
         f0 = a['far'] / ba * 100
         r, val, sup = feas(ba, far, f0, n, pu, pr, v['v59'], v['v84'], b['pr'] / b['ex'], CAP_K if p.get('gu') in CAPPED else 1)
-        out[str(i)] = [round(min(max(r, 30), 100)), round(f0), round(far), n, pu, round(ba / n, 1), round(val / 100) * 100, round(sup), zn, int(not p.get('pf')) + 2 * int(not (p.get('pu') or p.get('bh'))), round(r)]
+        out[str(i)] = [round(min(max(r, 30), CAP_MAX if p.get('gu') in CAPPED else 100)), round(f0), round(far), n, pu, round(ba / n, 1), round(val / 100) * 100, round(sup), zn, int(not p.get('pf')) + 2 * int(not (p.get('pu') or p.get('bh'))), round(r)]
     (OUT / 'zfeas.json').write_text(json.dumps(dict(z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     rs = sorted(x[10] for x in out.values()); pre = [(x[10], Z[int(i)]['n']) for i, x in out.items() if Z[int(i)].get('si', -1) < 0]
     print(f"재건축 사업성 {len(out)}/{len(R)}곳 (못 한 까닭 {dict(skip)}) · 비례율 추정 중위 {rs[len(rs) // 2] if rs else None}", flush=True)

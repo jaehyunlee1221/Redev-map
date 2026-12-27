@@ -277,8 +277,10 @@ def locator():
     K = np.array([88300, 110540]); t = STRtree(points(xy * K))  # 서울 위도에서 도 → m
     def f(x, y):
         q = np.array([x, y]) * K
-        i = t.query(points(q), predicate='dwithin', distance=600)
-        if len(i) < 20: return None
+        for r in (600, 1200, 2000):  # 아파트만 모인 곳(잠실·여의도·올림픽선수촌)은 600m 안에 주택지가 없어 넓혀 봄. 못 재면 입지 보정과 동네 시세가 통째로 빠져 크게 낮게 나옴
+            i = t.query(points(q), predicate='dwithin', distance=r)
+            if len(i) >= 20: break
+        else: return None
         return math.log(min(max(float(np.min(np.hypot(*(st * K - q).T))), 200), 2500)), math.log(float(np.median(gj[i])))
     return f
 

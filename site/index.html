@@ -457,7 +457,7 @@ function sourceHtml(i) {
     ZR?.z?.[i] ? ['평당가', 'c', `국토부 실거래 ${pplOf(i)?.[3] ?? ZR.z[i].n}건 (${ZR.meta.asof} 기준)`] : null,
     ZV?.z?.[i] ? ['완공 후 가치', 'c', `주변 신축 실거래${ZV.meta.bt ? `, 시험 오차 중간값 ±${(ZV.meta.bt.mape * 100).toFixed(0)}%` : ''}`] : null,
     ZO?.z?.[i]?.o ? ['소유자 수', 'o', '정비사업 정보몽땅에 조합·추진위가 올린 수'] : ZO?.z?.[i]?.e ? ['소유자 수', 'e', '토지소유정보의 필지·호별 소유 단위를 세고, 공식 수가 있는 구역과 비교해 보정'] : null,
-    ZI?.z?.[i] ? p.of ? ['투자 계산', 'o', `${[p.of.r ? '비례율' : '', p.of.s84 ? '조합원 분양가' : ''].filter(Boolean).join('·')}는 <a href="${p.of.u}" target="_blank" rel="noopener">${p.of.no}</a>의 추정치, 나머지는 가정`] : ['투자 계산', 'e', '감정가·분양가는 가정값. 바꿔서 다시 계산할 수 있음'] : null].filter(Boolean);
+    ZI?.z?.[i] ? p.of?.r || p.of?.s84 ? ['투자 계산', 'o', `${[p.of.r ? '비례율' : '', p.of.s84 ? '조합원 분양가' : ''].filter(Boolean).join('·')}는 ${p.of.u ? `<a href="${p.of.u}" target="_blank" rel="noopener">${p.of.no}</a>` : p.of.no}의 추정치, 나머지는 가정`] : ['투자 계산', 'e', '감정가·분양가는 가정값. 바꿔서 다시 계산할 수 있음'] : null].filter(Boolean);
   return `<details style="margin-top:8px;font-size:12px"><summary style="cursor:pointer">자료 출처 ${[...new Set(R.map(r => r[1]))].map(tag).join(' ')}</summary>
     <table style="width:100%;font-size:11px">${R.map(([n, k, t]) => `<tr><td style="white-space:nowrap;vertical-align:top;padding-right:6px">${tag(k)} ${n}</td><td style="color:#4b5563">${t}</td></tr>`).join('')}</table></details>`;
 }
@@ -893,7 +893,7 @@ function gist(i) {
   const red = x?.sig?.filter(q => q[2] === 0).length;
   const sy = stuckYears(p), late = sy != null && STUCK[+p.si] && sy > STUCK[+p.si], syt = sy != null && sy >= 1 ? ` · 이 단계 ${sy.toFixed(sy < 10 ? 1 : 0)}년째` : '';
   const dr = dropRisk(i); if (dr[1].length) L.push(['해제 위험', dr[0], dr[1].slice(0, 2).join(' · ')]);
-  const fe = FE?.z?.[i]; if (fe && +p.si < 5) L.push(['사업성', feLv(i), `추정 비례율 ${fe[10] > 100 ? '100% 이상' : fe[10] + '%'} · 용적률 ${fe[1]}→${fe[2]}% · 세대당 대지 ${PY(fe[5])}평`]);
+  const fe = FE?.z?.[i]; if (fe && +p.si < 5) L.push(['사업성', feLv(i), `${p.of?.r ? `${p.of.nw ? '보도된' : '고시'} 비례율 ${p.of.r}%` : `추정 비례율 ${fe[0] < fe[10] ? fe[0] + '%(그 이상은 안 믿고 자름)' : fe[10] + '%'}`} · 용적률 ${fe[1]}→${fe[2]}% · 세대당 대지 ${PY(fe[5])}평`]);
   const un = p.c === '모아타운' ? (b?.t || []).filter(t => wfOf(t[17]) & 2048).length : 0;
   L.push(un ? ['사업 진행', 1, `안쪽 조합마다 단계가 다름 — 일부는 이미 조합설립 뒤 (매물 ${un}건이 그런 곳으로 보임)`] : SMALLG.includes(p.c) && +p.si < 2 ? ['사업 진행', 0, `조합설립 전 (서울 가로주택은 82%가 이 단계에 3년 넘게 머묾)${syt}`] : +p.si >= 3 ? ['사업 진행', late ? 1 : 2, `${p.s} 단계까지 옴`] : g ? ['사업 진행', g <= 2 ? 2 : g === 3 ? 1 : 0, `진행 가능성 ${GL[g - 1]} (${GNM[g - 1]})`] : x?.sig ? ['사업 진행', red >= 2 ? 0 : red ? 1 : 2, red ? `약한 점: ${x.sig.filter(q => q[2] === 0).map(q => q[0]).join('·')}` : '뚜렷한 약점 없음'] : ['사업 진행', null, '등급을 매길 자료가 부족']);
   { const q = L[L.length - 1]; if (!q[2].includes('년째')) { q[2] += syt; if (late) { q[2] += ' (더딘 편)'; if (q[1] === 2) q[1] = 1; } } }
@@ -902,7 +902,7 @@ function gist(i) {
   if (b) {
     const rough = !!b.ap, hp = r?.b.at || (r && (HP[hpKey(i, b.t[r.j])] || b.t[r.j][12]));
     const wb = ZO?.z?.[i]?.b;
-    L.push(['자료', wb ? 0 : !rough && hp && b.n >= 5 ? 2 : rough && !hp && !p.of ? 0 : 1, [wb ? '경계 의심' : rough ? '경계 추정' : '경계 확인', `최근 거래 ${b.n}건`, b.k === 'apt' ? '시세로 평가' : r?.b.at ? '구역 밖 시세로 평가' : hp ? '공시가격 있음' : '공시가격 모름', p.of ? '고시된 비례율 있음' : '', Math.abs((ZV?.z?.[i]?.r84 ?? 1) - 1) >= .15 ? '새 아파트 시세 추정이 흔들림' : ''].filter(Boolean).join(' · ')]);
+    L.push(['자료', wb ? 0 : !rough && hp && b.n >= 5 ? 2 : rough && !hp && !p.of ? 0 : 1, [wb ? '경계 의심' : rough ? '경계 추정' : '경계 확인', `최근 거래 ${b.n}건`, b.k === 'apt' ? '시세로 평가' : r?.b.at ? '구역 밖 시세로 평가' : hp ? '공시가격 있음' : '공시가격 모름', p.of?.r ? '고시된 비례율 있음' : p.of?.s84 ? '정비계획의 조합원 분양가 있음' : '', Math.abs((ZV?.z?.[i]?.r84 ?? 1) - 1) >= .15 ? '새 아파트 시세 추정이 흔들림' : ''].filter(Boolean).join(' · ')]);
   }
   const S = Object.fromEntries(L.map(q => [q[0], q[1]])), v = S['값'];
   const V = S['살 수 있나'] === 0 ? [p.bx ? '예외 매물만 살 수 있는 곳' : '분양권부터 확인할 곳', 0] : v == null ? ['돈 계산을 할 수 없는 곳', null] : S['내 자금'] === 0 && v !== 0 ? ['내 자금으로는 부족한 곳', 0] : v === 0 ? ['지금 값이면 비싼 곳', 0]
@@ -1066,10 +1066,10 @@ function feasHtml(i) {  // 재건축 사업성: 왜 이 비례율인지
   const f = FE?.z?.[i], p = Z[i].properties; if (!f) return p.rb ? '<div class="note" style="margin-top:8px">사업성을 계산하지 못했습니다 (단지 경계·세대수가 자료끼리 안 맞거나 최근 거래 부족). 돈 계산에는 서울 재건축 중간값인 비례율 75%를 씁니다</div>' : '';
   const [r, f0, f1, n, pu, la, val, sup, zn, est, raw] = f, lv = feLv(i), r1 = (k, v, t) => `<tr><td>${k}</td><td style="text-align:right"><b>${v}</b>${t ? `<div style="color:#9ca3af;font-size:10px">${t}</div>` : ''}</td></tr>`;
   const w = n / pu, why = [f0 >= 200 ? `지금 용적률이 ${f0}%로 높아 새로 지을 여유가 적음` : f0 <= 140 ? `지금 용적률이 ${f0}%로 낮아 여유가 큼` : '', la < 40 ? `세대당 대지가 ${PY(la)}평으로 작음` : la > 65 ? `세대당 대지가 ${PY(la)}평으로 넉넉함` : '', pu / n < 1.25 ? '늘어나는 세대가 적어 일반분양 수입이 적음' : pu / n > 1.7 ? '늘어나는 세대가 많음' : ''].filter(Boolean);
-  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:${['#fef2f2', '#fffbeb', '#f0fdf4'][lv]};border-left:4px solid ${SGC[lv]};font-size:12px"><b>재건축 사업성</b> <b style="color:${SGC[lv]}">${['나쁨', '보통', '좋음'][lv]}</b>${p.of?.r ? '' : ` · 추정 비례율 <b>${raw > 100 ? '100% 이상' : raw + '%'}</b>`}
+  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:${['#fef2f2', '#fffbeb', '#f0fdf4'][lv]};border-left:4px solid ${SGC[lv]};font-size:12px"><b>재건축 사업성</b> <b style="color:${SGC[lv]}">${['나쁨', '보통', '좋음'][lv]}</b>${p.of?.r ? '' : ` · 추정 비례율 <b>${r < raw ? r + '% (계산값은 ' + raw + '%지만 고시 사례보다 높아 자름)' : raw + '%'}</b>`}
     ${why.length ? `<div style="margin-top:2px">${why.join(' · ')}</div>` : ''}<table style="width:100%;margin-top:4px">
     ${r1('용적률', `${f0}% → ${f1}%`, est & 1 ? `새 용적률은 ${zn || '용도지역'} 상한으로 가정` : '정비계획 값')}${r1('세대수', `${fmt(n)} → ${fmt(pu)}`, est & 2 ? '새 세대수는 연면적 120㎡당 1세대로 가정' : '서울시 공개 계획')}${r1('세대당 대지', `${PY(la)}평`)}${r1('세대당 종전가 (지금 시세)', eok(val))}</table>
-    <div style="color:#6b7280;font-size:11px">비례율 = (분양 수입 − 사업비) ÷ 종전자산. 공사비 평당 890만원, 조합원 분양가는 새 아파트 시세의 71%, 일반분양은 80%로 놓은 어림. 강남·서초·송파·용산은 분양가상한제를 감안해 분양 수입을 77%로 낮췄습니다. 고시된 단지 7곳과 견주면 7%p 안이 4곳, 18%p가 1곳, 34~41%p가 2곳이라 순위를 가리는 데만 쓰세요.</div></div>`;
+    <div style="color:#6b7280;font-size:11px">비례율 = (분양 수입 − 사업비) ÷ 종전자산. 공사비 평당 890만원, 조합원 분양가는 새 아파트 시세의 71%, 일반분양은 80%로 놓은 어림. 강남·서초·송파·용산은 분양가상한제를 감안해 분양 수입을 낮추고, 고시된 최고치인 86%를 넘겨 쓰지 않습니다. 고시된 단지 7곳과 견주면 13%p 안이 4곳, 33~49%p 벗어난 곳이 3곳이라 순위를 가리는 데만 쓰세요.</div></div>`;
 }
 function dropHtml(i) {  // 해제·취소 위험의 모든 이유 + 행정기관 소식 (정보몽땅 고시·공지)
   const [lv, L] = dropRisk(i), nw = (RK?.nz?.[i] || []).map(k => RK.news[k]).slice(0, 6);

@@ -1,7 +1,7 @@
 """서울시 정비사업 정보몽땅 → 사업장별 공식 숫자 (토지등소유자 수·조합원 수·구역 면적)
   조합·추진위가 직접 올리는 '사업개요'라 가장 믿을 만하지만, 아직 추진위가 없는 초기 구역은 없고 빈칸·0명인 곳도 있음
   RAW/cleanup.json = {사업장 주소: {d: 받은 날, gu, k: 사업구분, n: 이름, a: 대표지번, s: 단계, ow, mb, ba}}"""
-import html, json, re, sys, time, threading
+import html, json, math, re, sys, time, threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from .common import RAW
@@ -136,6 +136,40 @@ def collect(minutes=20):
     with ThreadPoolExecutor(4) as ex: list(ex.map(one, todo))
     save()
     print(f"정보몽땅: 보관 {len(have)}곳 · 토지등소유자 수 있음 {sum('ow' in v for v in have.values())} · 조합원 수 있음 {sum('mb' in v for v in have.values())} · 실패 {dict(err)}", flush=True)
+
+
+XSTEP = (('관리처분', 5, '관리처분'), ('사업시행', 4, '사업시행'), ('조합', 2, '조합설립'), ('추진위', 1, '추진위'), ('구역지정', 0, '구역지정'), ('정비계획', -1, '정비계획 수립 중'))
+TYP = {'재건축': '공동주택재건축', '재개발(주택정비형)': '주택정비형 재개발', '재개발(도시정비형)': '도시정비형 재개발'}
+nums = lambda s: set(re.findall(r'\d+', s))
+
+
+def same_site(q, v, d):
+    """지도에 이미 있는 구역 q가 정보몽땅 사업장 v와 같은 곳인지 (d=거리 m). 이름 첫 두 글자와 번호가 맞거나, 면적이 같거나, 거의 같은 자리"""
+    if ('재건축' in (q.get('t') or '')) != ('재건축' in v['k']) and d > 30 and '신속' not in (q.get('t') or ''): return False
+    if d < 30 or (q.get('ba') and d < 500 and abs(q['ba'] / v['ba'] - 1) < .03): return True
+    head = re.sub(r'\s', '', re.sub(r'^[\d.\s]+', '', q['n']))[:2]
+    return d < 700 and head in v['n'].replace(' ', '') and nums(q['n']) <= nums(v['n'])
+
+
+def extra(feats, loc):
+    """정보몽땅에는 있는데 서울시 통계·서울플랜+에 없는 재개발·재건축 (예: 원효로1가 역세권 2,743세대) → 새 구역 점 (c=정비사업). 이주 전 단계, 5천㎡ 이상만"""
+    p, new = RAW / 'cleanup.json', []
+    if not p.exists(): return new
+    big = [f for f in feats if f['properties'].get('c') in (None, '신통기획', '정비사업')]
+    for v in json.loads(p.read_text(encoding='utf-8')).values():
+        st = next((x for x in XSTEP if x[0] in v['s']), None)
+        if v['k'] not in TYP or not st or re.search('취소|해산|청산|해제', v['s']) or v.get('ba', 0) < 5000 or ('도시환경' in v['n'] and st[1] == 0): continue
+        xy, how = loc.find(v['gu'], v['a'])
+        if not xy or how != '정확': continue
+        near = lambda f: math.hypot((f['geometry']['coordinates'][0] - xy[0]) * 88300, (f['geometry']['coordinates'][1] - xy[1]) * 110540)
+        if any(f['properties'].get('ba') and abs(f['properties']['ba'] / v['ba'] - 1) < .01 and near(f) < 300 for f in feats): continue  # 역세권 활성화 등 다른 유형으로 이미 있음
+        if any(f['properties'].get('gu') == v['gu'] and same_site(f['properties'], v, near(f)) for f in big + new): continue
+        nm = re.sub(r'\s*(정비사업|재개발사업|재건축사업|재개발|재건축)?\s*(조합설립추진위원회|추진위원회|정비사업조합|조합)?$', '', re.sub(r'^[\d.\s]+|\(가칭\)', '', v['n'])).strip() or v['n']
+        q = dict(n=nm, gu=v['gu'], c='정비사업', t=TYP[v['k']], s=st[2], si=st[1], a=v['a'], loc=how, ba=v['ba'])
+        if '역세권' in v['n'] and '활성화' not in v['n'] and '도시정비' in q['t']: q['yk'] = 1 if '장기전세' in v['n'] else 2
+        new.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties=q))
+    print(f"정보몽땅에만 있던 재개발·재건축 {len(new)}곳 추가: {[(f['properties']['gu'], f['properties']['n'], f['properties']['s'], f['properties']['ba']) for f in new]}", flush=True)
+    return new
 
 
 def attach(feats, loc):
