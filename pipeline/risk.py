@@ -43,6 +43,12 @@ def posts(page):
 KEY = re.compile(r'취소|해제|실효|일몰|철회|정비구역|정비계획|후보지|추진위원|추진위원회|조합설립|공람|시행자|선거|재개발|재건축|모아')
 
 
+def tone(t):
+    """제목 → 1 해제·취소 소식, 2 해제 기한을 연장했다는 고시, 0 그 밖 (업체 행정처분 취소는 0)"""
+    if not re.search('취소|해제|실효|일몰|철회', t) or '행정처분' in t: return 0
+    return 2 if '연장' in t else 1
+
+
 def zone_of(title, gu, Z):
     """제목의 '○○동 123-4' 또는 구역 이름 → 구역 번호들"""
     t, hit = re.sub(r'\s', '', title), []
@@ -87,10 +93,10 @@ def main():
     since, news, nz = plus(str(date.today()), -2), [], {}
     for d, g, t, u in L:
         if d < since or not KEY.search(t): continue
-        zi = zone_of(t, g, P); bad = bool(re.search('취소|해제|실효|일몰|철회', t))
+        zi = zone_of(t, g, P); bad = tone(t)
         if not zi and not bad: continue
         for i in zi: nz.setdefault(str(i), []).append(len(news))
-        news.append([d, g, t[:120], u if u.startswith('http') else BASE + u, int(bad)])
+        news.append([d, g, t[:120], u if u.startswith('http') else BASE + u, bad])
     rel, rp = {}, RAW / 'released.json'
     if rp.exists():
         R = [r for r in json.loads(rp.read_text(encoding='utf-8')) if r.get('x') and r.get('rd')]

@@ -931,3 +931,8 @@ def test_sintong_dates():
     assert D == {('마포구', '공덕8'): ('2024-12-05', '추진위구성')}
     p = dict(si=-1, s='대상지선정'); assert upgrade(p, '2024-12-05', '추진위구성') and p['si'] == 1 and p['zd'] == '2024-12-05'
     q = dict(si=4, s='사업시행', zd='2020-01-01'); assert not upgrade(q, '2024-12-05', '구역지정') and q['si'] == 4
+
+
+def test_post_tone():
+    from pipeline.risk import tone
+    assert [tone(t) for t in ('신향빌라 재건축사업 정비구역 해제기한 연장 고시', '○○구역 정비구역 해제 고시', '정비사업전문관리업자 행정처분(업무정지) 취소 공고', '조합설립계획 공고')] == [2, 1, 0, 0]

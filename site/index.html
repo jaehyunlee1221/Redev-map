@@ -860,9 +860,10 @@ function stuckYears(p) {  // 지금 단계로 들어온 지 몇 년째
 }
 const today = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10), ymd = d => d.replace(/-0?/g, '.');
 function dropRisk(i) {  // 구역이 해제·취소될 위험 → [수준 0 큼·1 주의·2 낮음·null 모름, 설명들]
-  const p = Z[i].properties, g = ZS?.z?.[i]?.g, L = [], T = today(), rl = RK?.rel?.[i], bad = (RK?.nz?.[i] || []).map(k => RK.news[k]).filter(n => n[4]);
+  const p = Z[i].properties, g = ZS?.z?.[i]?.g, L = [], T = today(), rl = RK?.rel?.[i], bad = (RK?.nz?.[i] || []).map(k => RK.news[k]).filter(n => n[4] === 1), ext = (RK?.nz?.[i] || []).map(k => RK.news[k]).find(n => n[4] === 2);
   let lv = null; const set = (v, t) => { lv = lv == null ? v : Math.min(lv, v); L.push(t); };
   if (bad.length) set(0, `정보몽땅에 해제·취소 관련 글이 있음 (${ymd(bad[0][0])})`);
+  if (ext) set(1, `해제 기한을 연장한 고시가 있음 (${ymd(ext[0])}) — 연장은 한 번뿐이라 새 기한을 구청에 확인`);
   if (p.sd) { const [k, b, e] = p.sd, soon = (Date.parse(b) - Date.parse(T)) / 864e5;
     e < T ? set(+p.si >= 3 ? 1 : 0, `${k} 법정 기한(${ymd(b)})이 2년 연장해도 ${ymd(e)}에 지남 — 이미 신청했거나 예외일 수 있으니 구청에 확인`)
     : b < T ? set(1, `${k} 법정 기한(${ymd(b)})이 지남 — 연장받았으면 ${ymd(e)}까지. 연장 여부를 구청에 확인`)
@@ -1058,7 +1059,7 @@ function dropHtml(i) {  // 해제·취소 위험의 모든 이유 + 행정기관
   if (!L.length && !nw.length) return '';
   return (L.length ? `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:${['#fef2f2', '#fffbeb', '#f0fdf4'][lv]};border-left:4px solid ${SGC[lv]};font-size:12px"><b>해제·취소 위험</b> <b style="color:${SGC[lv]}">${['큼', '주의', '낮음'][lv]}</b>${L.map(t => `<div style="margin-top:2px">· ${t}</div>`).join('')}
       <div style="color:#6b7280;font-size:11px;margin-top:3px">해제되면 새 아파트 기대로 붙은 값이 빠집니다. 법정 기한은 도시정비법 20조로 계산했고, 신청·연장 여부는 공개 자료에 없어 구청 정비사업 부서에 물어야 합니다.</div></div>` : '')
-    + (nw.length ? `<div style="margin-top:8px;font-size:12px"><b>행정기관 소식</b> <span style="color:#9ca3af;font-size:11px">정비사업 정보몽땅</span>${nw.map(n => `<div style="margin-top:3px"><a href="${n[3]}" target="_blank" rel="noopener"${n[4] ? ' style="color:var(--bad)"' : ''}>${escT(n[2])}</a> <span style="color:#9ca3af;font-size:11px">${ymd(n[0])}${n[1] ? ' · ' + n[1] : ''}</span></div>`).join('')}</div>` : '');
+    + (nw.length ? `<div style="margin-top:8px;font-size:12px"><b>행정기관 소식</b> <span style="color:#9ca3af;font-size:11px">정비사업 정보몽땅</span>${nw.map(n => `<div style="margin-top:3px"><a href="${n[3]}" target="_blank" rel="noopener"${n[4] === 1 ? ' style="color:var(--bad)"' : ''}>${escT(n[2])}</a> <span style="color:#9ca3af;font-size:11px">${ymd(n[0])}${n[1] ? ' · ' + n[1] : ''}</span></div>`).join('')}</div>` : '');
 }
 function riskHtml(i) {  // 진행 가능성 등급 + 사유 (구역지정~조합설립 단계, 신통기획 등 지정 전 후보)
   const r = ZS?.z?.[i], z = Z[i]?.properties || {}, c = z.c, no = t => `<div style="margin-top:6px;color:#9ca3af;font-size:11px">${t}</div>`;
