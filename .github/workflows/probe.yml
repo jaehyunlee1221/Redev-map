@@ -1,12 +1,18 @@
-name: probe
-on:
-  workflow_dispatch:
-    inputs:
-      args: { description: '추가로 시도할 서비스명', default: 'upisRebuild' }
+on: {push: {branches: [probe-cleanup]}}
 jobs:
-  probe:
+  p:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: pip install -q requests && if [ "${{ inputs.args }}" = rtms ]; then python tools/probe_rtms.py; else python tools/probe_seoul.py ${{ inputs.args }}; fi
-        env: { SEOUL_API_KEY: '${{ secrets.SEOUL_API_KEY }}', DATA_GO_KR_KEY: '${{ secrets.DATA_GO_KR_KEY }}' }
+      - run: |
+          pip -q install requests
+          python - <<'P'
+          import requests,re
+          S=requests.Session();S.headers['User-Agent']='Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'
+          B='https://cleanup.seoul.go.kr'
+          t=S.get(B+'/cafe/mainIndx.do',params={'cafeUrl':'Jayangdong'}).text
+          print('MAIN',len(t),re.findall(r'<iframe[^>]*>',t),re.findall(r'.{80}cntntsUrl.{120}',t)[:4], '26.09.10' in t)
+          for u in ('/cafe/mainIndx/cleanup-prtnelapse/vscr.do?cafeId=215900001184O96&bsnsPk=11215-900001184','/cafe/mainIndx/vscr.do?cafeId=215900001184O96','/cafe/mainIndx/main.do?cafeId=215900001184O96'):
+              r=S.get(B+u);x=r.text;print('==',u,r.status_code,len(x));i=x.find('조합설립인가')
+              y=re.sub(r'\s+',' ',x[max(0,x.find('기본계획수립')-600):])
+              print(y[:9000])
+          P
