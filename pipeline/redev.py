@@ -307,13 +307,13 @@ def fill_polys(polys, feats, ps, loc, areas, n0):
         done.add(i); cnt[fs] = cnt.get(fs, 0) + 1
     for i in need:
         p = feats[i]['properties']
-        if not is_apt(p) or not p.get('eh') or not p.get('a'): continue
+        if not is_apt(p) or not (p.get('eh') or p.get('rb')) or not p.get('a'): continue
         G = []
         for a in re.split(r'[,·]| 외', p['a'].replace(p.get('gu', '') + ' ', '')):
             _, p10, san, bun, ji = loc.split(p.get('gu'), a if re.search('[가-힣]', a) else re.split(r'\d', p['a'].replace(p.get('gu', '') + ' ', ''))[0] + a)
             f = loc.parcels(p10).get(f'{p10}{"2" if san else "1"}{bun:04d}{ji or 0:04d}') if p10 and bun else None
             if f: G.append(shape(f['geometry']))
-        if G and 25 <= m2(u := unary_union(G)) / p['eh'] <= 200: put(i, u, '단지')
+        if G and (25 <= m2(u := unary_union(G)) / p['eh'] <= 200 if p.get('eh') else not p.get('ba') or .85 <= m2(u := unary_union(G)) / p['ba'] <= 1.18): put(i, unary_union(G), '단지')
     known = [shape(f['geometry']) for f in polys if not any(f['properties'].get(k) for k in ('approx', 'sus'))]
     kt = STRtree(known) if known else None
     for fs in ('제한', '촉진'):
@@ -580,6 +580,8 @@ def main():
     feats += prog
     from .cleanup import sintong
     feats += sintong(feats, loc)
+    from .rebuild import add as add_rebuild
+    feats += add_rebuild(feats, loc)
     drop_twins(feats, n0)
     ps = lu_parcels(loc)
     print('토지이용계획 경계 필지:', {k: len(v) for k, v in ps.items()}, flush=True)

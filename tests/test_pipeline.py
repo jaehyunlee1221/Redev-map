@@ -948,3 +948,13 @@ def test_remaining_years_use_time_already_spent():
     f = lambda si, **k: remain_years(dict(si=si, **k), {}, rem, adj)
     assert 11.8 <= f(2, jo=d(0)) <= 11.9 and 9.8 <= f(2, jo=d(3)) <= 10 and f(2, jo=d(6)) == 11.9
     assert f(3, jo=d(3)) == 10.2 and remain_years(dict(c='도심복합', si=-1, ds=0, cp=y + 4), {}) == 10 and f(5, gc=d(8)) == 4.0 and f(2) == 11.9
+
+
+def test_rebuild_plan_and_feas():
+    from pipeline.rebuild import plan, feas
+    row = lambda *c: '<tr>' + ''.join(f'<td>{x}</td>' for x in c) + '</tr>'
+    L = plan(row(83, '자문', '노원구', '상계주공2', '105,577', '2,619', '자문중', '-') + row(112, '자문', '은평구', '신사미성', '-', '-', '자문중', '-') + '<tr><td>합계</td></tr>')
+    assert L == [('노원구', '상계주공2', 105577.0, 2619, '자문중', '-'), ('은평구', '신사미성', None, None, '자문중', '-')]
+    a = feas(37658, 300, 180, 524, 941, 111, 184100, 218300, 240300 / 131.8)[0]      # 명일 고덕현대: 고시 100.9%
+    assert 90 < a < 112
+    assert feas(37658, 300, 230, 524, 941, 111, 184100, 218300, 1823)[0] < a and feas(37658, 300, 180, 524, 941, 111, 150000, 180000, 1823)[0] < a  # 지금 용적률이 높거나 새 아파트가 싸면 나빠짐

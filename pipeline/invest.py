@@ -103,7 +103,7 @@ def remain_years(p, step, rem=None, adj=None):
         else: w = {0: 6.5, 1: 6, 2: 5, 3: 2.5}.get(ds, 2)
         return round(w + BUILD_Y, 1)
     k = STAGE_KEY.get(si)
-    yrs = PRE_Y if k is None else 0
+    yrs = 0 if k else 1.0 if re.search('심의|공람|의견|제안', p.get('rb') or '') else PRE_Y  # 구역 지정 전 재건축은 주민공람까지 왔으면 1년
     k0 = k or 'zd'
     if rem and k0 in rem:
         q = rem[k0]  # 그 단계 → 착공 직접 중위
