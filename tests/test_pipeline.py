@@ -968,3 +968,13 @@ def test_same_site():
     assert same_site(q('미아4(재촉)', '공동주택재건축'), v('미아4재정비촉진구역 주택재건축정비사업조합', '재건축'), 326)
     assert not same_site(q('전농8', ba=93697), v('전농13구역 도시정비형 재개발사업 조합', '재개발(도시정비형)', 21381), 188)
     assert not same_site(q('신길우성4차', '공동주택재건축'), v('신길동96-24역세권 장기전세주택사업', '재개발(도시정비형)', 13497), 171)
+
+
+def test_late_stage():
+    from pipeline.cleanup import step_of
+    from pipeline.rules import mark
+    assert [step_of(s) for s in ('추진위원회승인', '조합설립추진위원회승인', '조합설립인가', '관리처분인가', '정비계획 수립')] == [1, 1, 2, 5, -1]
+    p = dict(gu='노원구', n='가', t='공동주택재건축', s='구역지정', si=0, mst=['조합설립인가', 2]); mark(p, '11350')
+    assert '정보몽땅' in p['bx']
+    p = dict(gu='노원구', n='가', t='주택정비형 재개발', s='구역지정', si=0, mst=['조합설립인가', 2]); mark(p, '11350')
+    assert 'bx' not in p and p['mst']

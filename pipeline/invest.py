@@ -264,6 +264,7 @@ def main():
     print('머문 햇수(0~8년)별 남은 기간 조정:', adj, flush=True)
     med = lambda v: round(statistics.median(v)) if v else None
     out, want, silv = {}, {}, defaultdict(lambda: defaultdict(list))
+    old = []
     trees = {k: STRtree([pt for pt, _, _ in v]) for k, v in src.items() if v}
     outside = outside_price(src['rtms'], polys, now['apt'], num)
     outvilla = outside_price(src['rh'], polys, now['villa'], num, radius=700, dex=12)
@@ -319,12 +320,17 @@ def main():
             x += [len(T) + j for j in od if j < keep]; T += R[:keep]
         if not T: continue
         x = [j + len(reps) for j in x]; T = reps + T  # 맨 앞이 대표 매물 (지도의 기본 선택)
+        ok = 1  # 고시된 조합원 분양가가 1년 넘은 값이면 그 뒤 아파트값이 오른 만큼 올려 봄 (자양4동A: 2025년 7월 고시 14.0억)
+        if p.get('of', {}).get('d') and any(p['of'].get(k) for k in ('s59', 's84')):
+            ym = int(p['of']['d'][:7].replace('-', ''))
+            if (date.today().year - ym // 100) * 12 + date.today().month - ym % 100 >= 12: ok = round(min(max(now['apt'](next((q[:5] for _, _, q in box_('rtms') if q), None), ym), 1), 1.4), 3); old.append((p['n'][:12], ym, ok))
         t0 = T[0] if reps else T[next((j for j in range(len(T)) if j not in x), 0)]
         out[str(i)] = dict(k='apt' if apt else 'villa', n=sum(c for _, c, _ in G), nj=sum(c for _, _, c in G), yr=remain_years(p, step, rem, adj), ap=int(i in rough or i not in polys),
-                           pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), kh=stage_k(p), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
+                           pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), **(dict(ofk=ok) if ok > 1 else {}), kh=stage_k(p), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
     villa_want()
     (OUT / 'gongsi_want.json').write_text(json.dumps(list(want)), encoding='utf-8')  # PC(collect.bat)가 이 목록을 보고 공시가격을 받음
     out = {k: out[k] for k in sorted(out, key=int)}
+    print('오래된 고시 분양가를 지금 시세로 올림:', old, flush=True)
     print(f"공시가격이 붙은 거래 {sum(bool(t[12]) for o in out.values() for t in o['t'])} / 거래 {sum(len(o['t']) for o in out.values())} (지번 {len(want)}곳)", flush=True)
     for k in ('villa', 'apt'):
         v = sorted(t[2] / t[12] for o in out.values() if o['k'] == k for t in o['t'][o['nr']:] if t[12])

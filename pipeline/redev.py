@@ -632,6 +632,8 @@ def main():
         mark(pr, s)
         for gu, key, nm in REG.get('aliases') or []:
             if pr.get('gu') == gu and key.replace(' ', '') in f"{pr.get('n')} {pr.get('a')}".replace(' ', ''): pr['al'] = nm
+    late = [(f['properties']['gu'], f['properties']['n'], f['properties']['s'], f['properties']['mst'][0]) for f in feats if f['properties'].get('mst')]
+    print(f"정보몽땅 단계가 앞선 곳 {len(late)} · 그 때문에 매수 확인 표시 {[x for x, f in zip(late, [f for f in feats if f['properties'].get('mst')]) if '정보몽땅' in (f['properties'].get('bx') or '')]}", flush=True)
     print(f"매수 제한 {sum('bx' in f['properties'] for f in feats)}곳 · 토지거래허가 {sum('pm' in f['properties'] for f in feats)}곳 / {len(feats)}", flush=True)
     (OUT / 'zonepoly.geojson').write_text(json.dumps(dict(type='FeatureCollection', features=polys), ensure_ascii=False,
                                                       separators=(',', ':')), encoding='utf-8')

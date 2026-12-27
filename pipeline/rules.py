@@ -41,8 +41,10 @@ def blocked(p, sgg):
         until = transfer_until(p)
         return '복합사업계획 승인 뒤 6개월이 지나 새 집 받을 지위를 넘겨받기 어려움' if until and until < str(date.today()) else None
     if c in SMALL or c in ('모아타운', '역세권활성화', '역세권안심주택'): return None
-    if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else None
-    return '재개발 관리처분인가 이후' if si >= 5 else None
+    cs = p.get('mst') or [None, -1]
+    late = f'정보몽땅에 {cs[0]} 단계로 나옴 (인가 전일 수도 있어 구청 확인)'
+    if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else late if 2 <= cs[1] < 8 else None
+    return '재개발 관리처분인가 이후' if si >= 5 else late if 5 <= cs[1] < 8 else None
 
 
 def delayed(p, today=None):
@@ -113,6 +115,7 @@ def mark(p, sgg):
     """구역 속성에 bx·pm·ry를 새로 적음 (bxe = 매수 제한이지만 3년 지연 예외로 풀렸을 수 있음)"""
     for g, n, s, si, k, d in REG.get('stage_fix') or []:
         if p.get('gu') == g and p.get('n') == n and p.get('si', -1) < si: p.update({'s': s, 'si': si, k: d})
+    if p.get('mst') and p['mst'][1] <= p.get('si', -1): p.pop('mst')
     bx = blocked(p, sgg)
     for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), ryd=rights_date(p), cv=caution(p), sd=sunset(p)).items():
         if v: p[k] = v

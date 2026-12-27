@@ -140,6 +140,8 @@ def collect(minutes=20):
 
 XSTEP = (('관리처분', 5, '관리처분'), ('사업시행', 4, '사업시행'), ('조합', 2, '조합설립'), ('추진위', 1, '추진위'), ('구역지정', 0, '구역지정'), ('정비계획', -1, '정비계획 수립 중'))
 TYP = {'재건축': '공동주택재건축', '재개발(주택정비형)': '주택정비형 재개발', '재개발(도시정비형)': '도시정비형 재개발'}
+STEPS = (('이전고시', 8), ('준공', 8), ('분양', 7), ('착공', 7), ('철거', 6), ('이주', 6), ('관리처분', 5), ('사업시행', 4), ('추진위', 1), ('조합', 2), ('구역지정', 0))
+step_of = lambda s: next((k for w, k in STEPS if w in s), -1)
 nums = lambda s: set(re.findall(r'\d+', s))
 
 
@@ -195,6 +197,8 @@ def attach(feats, loc):
         w = '소규모' if v['k'] in ('가로주택정비', '소규모재건축', '소규모재개발') else '정비'
         for q in [q for q in by.get(pnu(v['gu'], v['a'])) or nm.get((v['gu'], norm(v['n']))) or [] if kind(q) == w]:
             q['oc'] = u; got[id(q)] = 1
+            c = step_of(v['s'])  # 정보몽땅의 '현재단계'가 앱보다 앞이면 기록 (진행 중인 단계도 이렇게 적혀 있어 인가 전일 수 있음)
+            if c > q.get('si', -1) and not (q.get('si') == 3 and c <= 3) and not re.search('취소|해산|청산|해제', v['s']): q['mst'] = [v['s'], c]
             for k in ('ow', 'mb'):
                 if v.get(k, 0) > (5 if k == 'ow' else 1): q[k] = v[k]
             if v.get('ba', 0) > 500 and not q.get('ba'): q['ba'] = v['ba']
