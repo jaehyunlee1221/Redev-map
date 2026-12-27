@@ -104,11 +104,16 @@ def caution(p):
     return None
 
 
+def sunset(p):
+    from .risk import sunset as f
+    return f(p)
+
+
 def mark(p, sgg):
     """구역 속성에 bx·pm·ry를 새로 적음 (bxe = 매수 제한이지만 3년 지연 예외로 풀렸을 수 있음)"""
     for g, n, s, si, k, d in REG.get('stage_fix') or []:
         if p.get('gu') == g and p.get('n') == n and p.get('si', -1) < si: p.update({'s': s, 'si': si, k: d})
     bx = blocked(p, sgg)
-    for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), ryd=rights_date(p), cv=caution(p)).items():
+    for k, v in dict(bx=bx, bxe=delayed(p) if bx else None, pm=permit(p, sgg), ry=rights_year(p), ryd=rights_date(p), cv=caution(p), sd=sunset(p)).items():
         if v: p[k] = v
         else: p.pop(k, None)

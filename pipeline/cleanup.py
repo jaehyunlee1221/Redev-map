@@ -41,14 +41,32 @@ def plan_rows(page):
     return out
 
 
+def plan_dates(page):
+    """신속통합기획 추진현황 표의 구역지정 고시일 → {(구, 구역명): (고시일, 단계)}"""
+    out = {}
+    for tr in re.findall(r'<tr[^>]*>(.*?)</tr>', page, re.S):
+        td = [txt(t) for t in re.findall(r'<td[^>]*>(.*?)</td>', tr, re.S)]
+        if len(td) >= 6 and td[0].isdigit() and re.fullmatch(r'\d{4}-\d\d-\d\d', td[-1]): out[td[1], td[2]] = (td[-1], td[-2])
+    return out
+
+
+def upgrade(p, zd, st):
+    """서울시 통계보다 앞선 공식 단계면 올림 (내리지는 않음)"""
+    si, s = (2, '조합설립') if '조합' in st else (1, '추진위') if '추진위' in st else (0, '구역지정')
+    ch = not p.get('zd') or p.get('si', -1) < si
+    if not p.get('zd'): p['zd'] = zd
+    if p.get('si', -1) < si: p.update(s=s, si=si)
+    return ch
+
+
 def sintong(feats, loc):
     """정보몽땅 '신속통합기획 추진현황'에는 있는데 서울시 통계·서울플랜+에 아직 없는 후보지 → 새 구역 점 (c=신통기획). 못 받으면 지난번 것, 그것도 없으면 data/seed/sintong.json"""
     from .common import SEED
-    p, L = RAW / 'sintong.json', []
+    p, L, ZD, up = RAW / 'sintong.json', [], {}, []
     try:
         import requests
         r = requests.get(BASE + '/cleanup/view/publicIntgrPlanSttn.do', timeout=40, headers={'User-Agent': 'Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'})
-        r.raise_for_status(); r.encoding = 'utf-8'; L = plan_rows(r.text)
+        r.raise_for_status(); r.encoding = 'utf-8'; L = plan_rows(r.text); ZD = plan_dates(r.text)
         if len(L) >= 80: p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(L, ensure_ascii=False), encoding='utf-8')
     except Exception as e: print(f'신속통합기획 현황 받기 실패: {type(e).__name__} {str(e)[:100]}', flush=True)
     src = f'이번에 {len(L)}곳'
@@ -66,9 +84,14 @@ def sintong(feats, loc):
         def same(f):
             q = f['properties']; x, y = f['geometry']['coordinates']; d = ((x - xy[0]) * 88300) ** 2 + ((y - xy[1]) * 110540) ** 2
             return d < 60 ** 2 or (d < 700 ** 2 and q.get('ba') and abs(q['ba'] / ba - 1) < .02) or (q.get('gu') == gu and re.search(rf'(?<![\d-]){re.escape(m[2])}(?![\d-])', f"{q.get('a') or ''} {q['n']}") and d < 700 ** 2)
-        if any(same(f) for f in big + new): continue
+        hit = [f for f in big + new if same(f)]
+        if hit:
+            zd = ZD.get((gu, nm)); ok = [f['properties'] for f in hit if f['properties'].get('ba') and abs(f['properties']['ba'] / ba - 1) < .02]
+            if zd and len(ok) == 1 and upgrade(ok[0], *zd): up.append(f"{ok[0]['n']} {zd[1]} {zd[0]}")
+            continue
         new.append(dict(type='Feature', geometry=dict(type='Point', coordinates=xy), properties=dict(
             n=f'{a} 일대', gu=gu, c='신통기획', t='신속통합기획', s='대상지선정' if '선정' in st or not st else f'기획 중({st})', si=-1, a=a, loc=how, ba=round(ba))))
+    if ZD: print(f'신통기획 구역지정일 {len(ZD)}곳 · 통계보다 앞서 고친 구역 {len(up)}곳 {up}', flush=True)
     print(f"신속통합기획 현황 {src} → 지도에 없던 후보지 {len(new)}곳 추가: {[f['properties']['n'] for f in new]} · 위치 못 찾음 {lost}", flush=True)
     return new
 

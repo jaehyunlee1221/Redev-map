@@ -902,3 +902,32 @@ def test_said_zone_moves_only_from_rough():
     f = lambda ap: {z: sorted(r[9] for r in L) for z, L in villa_by_zone(V, [('송파구|마천1', box(127.0, 37.5, 127.01, 37.51), ap), ('송파구|마천3', box(127.0075, 37.5, 127.02, 37.51), 0)]).items()}
     assert f(1) == {'송파구|마천1': ['2', '3'], '송파구|마천3': ['1']}
     assert f(0) == {'송파구|마천1': ['1', '2', '3']}
+
+
+def test_sunset_deadlines():
+    """도시정비법 20조: 조합설립 → 사업시행인가 신청 3년, 추진위 → 조합 2년, 지정 → 조합 3년 (2년 연장). 옛 구역·소규모·인가받은 곳은 없음"""
+    from pipeline.risk import sunset
+    b = dict(t='주택정비형 재개발')
+    assert sunset(dict(b, si=2, zd='2021-01-21', jo='2022-12-19')) == ['사업시행인가 신청', '2025-12-19', '2027-12-19']
+    assert sunset(dict(b, si=1, zd='2025-04-10', cm='2024-11-28'))[1] == '2027-04-10'
+    assert sunset(dict(b, si=0, zd='2024-02-29'))[1:] == ['2027-02-28', '2029-02-28']
+    assert sunset(dict(b, si=2, zd='2008-05-22', jo='2020-07-01')) is None and sunset(dict(b, si=4, zd='2020-01-01', jo='2021-01-01', sa='2025-01-01')) is None
+    assert sunset(dict(b, si=2, zd='2021-01-21', jo='2022-12-19', c='가로주택')) is None and sunset(dict(b, si=2, zd='2021-01-21', jo='2022-12-19', pp='공공')) is None
+
+
+def test_posts_and_zone_of():
+    from pipeline.risk import posts, zone_of
+    h = '<li><a href="/cleanup/bbs/vscr.do?cpage=1&amp;bbsClCode=100&amp;bbs.bbsSn=13277"><h3>오류동 4번지 일대 재개발 조합설립계획 공고</h3><div><span>번호 : 468</span> <span>등록일 : 2026-12-23</span><span>등록기관 : 구로구</span> 조회수 : 5</div></a></li>'
+    d, g, t, u = posts(h)[0]
+    assert (d, g) == ('2026-12-23', '구로구') and t.startswith('오류동 4번지') and '&amp;' not in u
+    Z = [dict(gu='구로구', n='오류동4번지일대', a='오류동 4'), dict(gu='구로구', n='오류동 44 일대', a='오류동 44'), dict(gu='노원구', n='상계미도아파트', a='상계동 1')]
+    assert zone_of(t, g, Z) == [0] and zone_of('상계미도아파트 재건축사업 공고', '노원구', Z) == [2] and zone_of('아무 공고', '서울특별시', Z) == []
+
+
+def test_sintong_dates():
+    from pipeline.cleanup import plan_dates, upgrade
+    row = lambda *c: '<tr>' + ''.join(f'<td>{x}</td>' for x in c) + '</tr>'
+    D = plan_dates(row(10, '마포구', '공덕8', '84,389', '1,564', '추진위구성', '2024-12-05') + row(11, '종로구', '가', '1,000', '10', '심의', ''))
+    assert D == {('마포구', '공덕8'): ('2024-12-05', '추진위구성')}
+    p = dict(si=-1, s='대상지선정'); assert upgrade(p, '2024-12-05', '추진위구성') and p['si'] == 1 and p['zd'] == '2024-12-05'
+    q = dict(si=4, s='사업시행', zd='2020-01-01'); assert not upgrade(q, '2024-12-05', '구역지정') and q['si'] == 4
