@@ -373,7 +373,7 @@ def main():
             if not q: continue
             k = ks if zh and zh < 100 else 1
             c0, lv = o[f'v{b}'], q[0] * k
-            v = min(mix(c0, lv, zh, dn), c0 * 1.25)  # 올리는 쪽은 +25%까지만 (구축값에 재건축 기대가 섞여 있을 수 있음)
+            v = min(mix(c0, lv, zh, dn), c0 * (1.5 if zh and zh >= 300 else 1.25))  # 올리는 쪽 한도: 작은 사업은 +25%, 300세대 이상은 +50% (목동·용산처럼 가까운 새 아파트가 없는 곳. 외부 분석 43곳과 견줘 과하게 높아지는 곳 없음)
             if zh and zh < 300 and b == 84: t = L0.at(x, y, 300, b, zl); o['sm'] = round(min(lv / t[0], 1), 3)  # 소단지 할인 (짓는 값은 비슷하므로 분양가 계산에서 되돌림)
             o[f'c{b}'], o[f'l{b}'], o[f'v{b}'], o[f'r{b}'], o['ln'] = c0, round(lv / 100) * 100, round(v / 100) * 100, round(v / c0, 3), q[1]; o['w'] = mix_w(zh, dn)
         nr = sorted((math.hypot((c['x'] - x) * 88300, (c['y'] - y) * 110540), id(c), c) for c in al if (c['hh'] or 0) >= 100 and c['last'] and abs(c['x'] - x) < .012 and abs(c['y'] - y) < .0095 and north(c['x'], c['y']) == north(x, y))[:4]

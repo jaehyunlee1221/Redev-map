@@ -42,7 +42,7 @@ def blocked(p, sgg):
         return '복합사업계획 승인 뒤 6개월이 지나 새 집 받을 지위를 넘겨받기 어려움' if until and until < str(date.today()) else None
     if c in SMALL or c in ('모아타운', '역세권활성화', '역세권안심주택'): return None
     cs = p.get('mst') or [None, -1]
-    late = f'정보몽땅에 {cs[0]} 단계로 나옴 (인가 전일 수도 있어 구청 확인)'
+    late = f'정보몽땅에 {cs[0]} 단계로 나옴 ' + ('(인가일은 아직 안 올라옴, 구청 확인)' if len(cs) > 2 else '(인가 전일 수도 있어 구청 확인)')
     if '재건축' in t: return '재건축 조합설립인가 이후' if si >= 2 else late if 2 <= cs[1] < 8 else None
     return '재개발 관리처분인가 이후' if si >= 5 else late if 5 <= cs[1] < 8 else None
 

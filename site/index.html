@@ -510,8 +510,8 @@ function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how �
     const k = of.kh ?? A.kha, v = [[hp ? hp * k : null, `공시가격 ${eok(hp || 0)} × ${k}${of.kh ? '(이 구역 고시)' : ''}`], [t[16], `구역 밖 1km 안 비슷한 아파트 시세로 평가 (재개발 감정은 구역 안에 붙은 프리미엄을 뺌)`]].filter(x => x[0]).sort((x, y) => x[0] - y[0])[0];
     if (v) [a, how] = v;
   } else if (hp) {
-    const at = apt || t[15], k = at ? of.kh ?? A.kha : Math.round((ZI.z[i].kh ?? ADEF.kh) * A.kh / ADEF.kh * 100) / 100;
-    a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t.hq ? `(같은 구역 비슷한 집 ${t.hq}채로 어림)` : t[13] ? `(${t[13]}년)` : ''} × ${k}${at ? of.kh ? '(이 구역 고시)' : '' : '(사업 단계에 맞춘 배율)'}`;
+    const at = apt || t[15], k = at ? of.kh ?? A.kha : Math.round((ZI.z[i].kh ?? ADEF.kh) * A.kh / ADEF.kh * (t[11] && new Date().getFullYear() - t[11] <= 5 ? .8 : 1) * 100) / 100;
+    a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t.hq ? `(같은 구역 비슷한 집 ${t.hq}채로 어림)` : t[13] ? `(${t[13]}년)` : ''} × ${k}${at ? of.kh ? '(이 구역 고시)' : '' : t[11] && new Date().getFullYear() - t[11] <= 5 ? '(신축 빌라는 공시가격이 이미 높아 배율을 낮춤)' : '(사업 단계에 맞춘 배율)'}`;
   } else if (apt) { a = mv; how = `재건축 아파트는 시세로 평가 → ${t[17] || t[18] ? '비슷한 평형의 실거래·호가 중 낮은 쪽' : '이 집 거래가(지금 시세 환산)'}${t[12] && !t[17] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}`; }
   else if (t[4] && t[5]) {
     const age = t[11] ? new Date().getFullYear() - t[11] : 40, k = of.kl ?? A.land;
@@ -1163,7 +1163,7 @@ function zonePopup(f, at, parcelLink) {
     `<div class="ptop"><button class="x" aria-label="닫기" onclick="closePop()">×</button>${z.c ? `<span class="badge" style="background:${ccol(z.c)}">${z.c}</span> ` : ''}<b style="font-size:15px">${z.n}</b> <a href="#" onclick="setFav(${i});return false" title="관심 구역" style="font-size:17px;text-decoration:none;color:#ca8a04">${FAV.includes(favKey(z)) ? '★' : '☆'}</a><br><span style="color:#6b7280">${[z.al, z.gu, z.c ? '' : z.t, z.pp, z.gp].filter(Boolean).join(' · ')}</span></div>
      <div class="ptab" role="tablist">${['요약', `매물${nl ? ' ' + nl : ''}`, '돈 계산', '시세', '사업 정보'].map((t, k) => `<button role="tab" onclick="ptab(${k})">${t}</button>`).join('')}</div>
      <section>
-     <div style="margin-top:6px">현재 단계 <b style="color:${scol(si)}">${z.s || '미상'}</b>${si < 0 && z.ds == null ? ' <span style="color:#9ca3af">(후보·계획 단계)</span>' : ''}${z.mst ? ` <span style="color:#b45309;font-size:11px">· 정보몽땅에는 ${z.mst[0]} 단계 (진행 중일 수 있음)</span>` : ''}${z.op ? ` <span style="color:#6b7280">· 시행 ${z.op}</span>` : ''}</div>
+     <div style="margin-top:6px">현재 단계 <b style="color:${scol(si)}">${z.s || '미상'}</b>${si < 0 && z.ds == null ? ' <span style="color:#9ca3af">(후보·계획 단계)</span>' : ''}${z.mst ? ` <span style="color:#b45309;font-size:11px">· 정보몽땅에는 ${z.mst[0]} 단계 ${z.mst[2] === 0 ? '(인가일은 아직 없음)' : '(진행 중일 수 있음)'}</span>` : ''}${z.op ? ` <span style="color:#6b7280">· 시행 ${z.op}</span>` : ''}</div>
      ${si < 7 ? gistHtml(i) : ''}
      ${sumHtml(i, R)}
      ${z.bx && z.bxe ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fffbeb;border-left:4px solid var(--warn);font-size:12px"><b style="color:#b45309">승계 조건부</b> ${z.bx}라 원칙은 매수 제한. 다만 ${z.bxe} (예외가 끝나면 다시 막힘). 서울시 자료가 늦을 수 있으니 계약 전에 조합·구청에 확인</div>` : z.bx ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fef2f2;border-left:4px solid var(--bad);font-size:12px"><b style="color:var(--bad)">매수 제한</b> ${z.bx} — 지금 사면 원칙적으로 새 아파트를 못 받고 현금청산 (투기과열지구 조합원 지위 양도 제한). 예외: 10년 보유·5년 거주한 1세대 1주택자(공동명의면 전원), 상속·이혼, 생업·질병 등으로 세대 전원 이사. 매물마다 다르니 서류로 확인하고 조합·구청에 문의</div>` : ''}

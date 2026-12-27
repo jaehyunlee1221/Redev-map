@@ -74,6 +74,10 @@ jobs:
         env:
           SEOUL_API_KEY: ${{ secrets.SEOUL_API_KEY }}
           DUMP: '1'
+      - name: save-dates                    # 정보몽땅 인가일 확인 결과 보관 → 6일 안에는 다시 조회하지 않음
+        continue-on-error: true
+        run: bash tools/store.sh save
+        env: { GH_TOKEN: '${{ github.token }}' }
       - name: released                      # 해제 구역 (서울시 정비구역 결정고시 이력) + 서울 도시계획 데이터 원본
         continue-on-error: true
         run: python -m pipeline.released 2>&1 | tee released.log; exit ${PIPESTATUS[0]}

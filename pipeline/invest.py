@@ -370,6 +370,9 @@ def stage_k(p):
     return {1: 1.6, 2: 1.4, 3: 1.25}.get(si, 1.1)
 
 
+NEW_AGE, NEW_K = 5, .8  # 준공 5년 안쪽 빌라: 구역 밖 시세가 공시가격의 1.48배로 오래된 빌라(1.8~1.9배)보다 낮음 (2026-12-27, 747건). 자양4동A 2022년 빌라의 실제 권리가액도 공시가격 이하
+
+
 def appraise(b):
     """종전자산 추정 (만원). 빌라는 감정평가도 거래사례와 비교하므로 실거래가보다 높게는 안 봄"""
     if b['k'] == 'apt': return b['pr']
@@ -377,7 +380,7 @@ def appraise(b):
     if b.get('at'):  # 재개발 구역 안 아파트: 공시가격 × 보정률과 구역 밖 비슷한 아파트 시세 중 낮은 쪽 (실거래가 이하)
         v = [x for x in (b['hp'] * of.get('kh', KHA) if b.get('hp') else None, b.get('oc')) if x]
         return min(v + [b['pr']]) if v else None
-    if b.get('hp'): a = b['hp'] * b.get('kh', KH)
+    if b.get('hp'): a = b['hp'] * b.get('kh', KH) * (NEW_K if b.get('by') and date.today().year - b['by'] <= NEW_AGE else 1)
     elif b.get('la') and b.get('gj'):
         age = date.today().year - b['by'] if b.get('by') else 40
         a = b['la'] * b['gj'] * of.get('kl', LAND) / 1e4 + b['ex'] * 1.25 * BLD * max(0.1, 1 - age / 50)

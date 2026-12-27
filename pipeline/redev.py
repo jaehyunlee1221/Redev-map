@@ -611,6 +611,8 @@ def main():
     from .features import circle, zone_areas as _za
     from .cleanup import attach
     attach(feats, loc)
+    from .cleanup import confirm
+    confirm(feats)
     add_notices(feats, loc)
     drop_ba(feats)
     from .rules import REG

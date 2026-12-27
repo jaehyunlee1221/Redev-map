@@ -978,3 +978,12 @@ def test_late_stage():
     assert '정보몽땅' in p['bx']
     p = dict(gu='노원구', n='가', t='주택정비형 재개발', s='구역지정', si=0, mst=['조합설립인가', 2]); mark(p, '11350')
     assert 'bx' not in p and p['mst']
+
+
+def test_history():
+    from pipeline.cleanup import history, approved
+    li = lambda n, ev: f'<li class="foldings-li "><a><span> {n} </span></a><ul>' + ''.join(f'<li> <h3 class="tit"> {d} </h3> [{t}] <br/></li>' for d, t in ev) + '</ul></li>'
+    h = history(li('조합설립인가', [('2026- 08- 12', '(변경)인가신청'), ('2026- 09- 10', '(변경)인가')]) + li('사업시행인가', []))
+    assert h == {'조합설립인가': [('2026-08-12', '(변경)인가신청'), ('2026-09-10', '(변경)인가')]}
+    assert approved(h, '2026-12-27') == {2: ('조합설립', 'jo', '2026-09-10')}
+    assert approved(history(li('조합설립인가', [('2026- 08- 12', '(변경)인가신청')])), '2026-12-27') == {}

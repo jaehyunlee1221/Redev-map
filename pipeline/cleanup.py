@@ -205,5 +205,66 @@ def attach(feats, loc):
     print(f"정보몽땅 {len(D)}곳 → 구역 {len(got)}곳에 붙임 · 공식 토지등소유자 수 {sum('ow' in f['properties'] for f in feats)}곳", flush=True)
 
 
+HSTEP = {'정비구역지정': (0, '구역지정', 'zd'), '조합설립추진위원회승인': (1, '추진위', 'cm'), '조합설립인가': (2, '조합설립', 'jo'), '사업시행인가': (4, '사업시행', 'sa'),
+         '관리처분인가': (5, '관리처분', 'gc'), '이주': (6, '이주', 'ij'), '철거신고': (6, '이주', 'ij'), '착공신고': (7, '착공', 'cs')}
+
+
+def history(page):
+    """추진경과 화면 → {단계: [(날짜, 일)]}. 예: 조합설립인가 [('2026-08-12', '(변경)인가신청'), ('2026-09-10', '(변경)인가')]"""
+    out = {}
+    for li in page.split('foldings-li')[1:]:
+        n = re.search(r'<span>(.*?)</span>', li, re.S)
+        ev = [(re.sub(r'\s', '', d), txt(t)) for d, t in re.findall(r'<h3 class="tit">(.*?)</h3>\s*\[(.*?)\]', li, re.S)]
+        ev = [e for e in ev if re.fullmatch(r'\d{4}-\d\d-\d\d', e[0])]
+        if n and ev: out[re.sub(r'\s', '', txt(n[1]))] = ev
+    return out
+
+
+def approved(h, today=None):
+    """이력 → {단계 번호: (이름, 날짜 칸, 처음 인가된 날)}. 신청·총회·공람은 인가로 치지 않음"""
+    today, out = today or time.strftime('%Y-%m-%d'), {}
+    for k, ev in h.items():
+        if k not in HSTEP: continue
+        d = [a for a, t in ev if re.search('인가|승인|고시|지정|신고|이주|착공|철거', t) and not re.search('신청|총회|공람|접수|취소|반려|예정', t) and '1990' < a <= today]
+        si, nm, col = HSTEP[k]
+        if d and (si not in out or min(d) < out[si][2]): out[si] = (nm, col, min(d))
+    return out
+
+
+def confirm(feats, days=6, minutes=12):
+    """정보몽땅 단계가 앱보다 앞선 구역만(140곳쯤) 추진경과의 인가일을 확인 → 인가일이 있으면 단계를 올리고, 없으면 mst에 0을 붙임(진행 중).
+    한 곳씩 1초 쉬며 받고 6일 동안 다시 안 받음"""
+    f = RAW / 'cleanup_dates.json'
+    H = json.loads(f.read_text(encoding='utf-8')) if f.exists() else {}
+    L = [q for q in (x['properties'] for x in feats) if q.get('mst') and q.get('oc')]
+    todo, end, err, lab = [u for u in dict.fromkeys(q['oc'] for q in L) if time.time() - H.get(u, {}).get('d', 0) > days * 86400], time.time() + minutes * 60, Counter(), Counter()
+    if todo:
+        import requests
+        S = requests.Session(); S.headers['User-Agent'] = 'Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'
+        def get(path, **q): r = S.get(BASE + path, params=q, timeout=40); r.raise_for_status(); r.encoding = 'utf-8'; return r.text
+        for u in todo:
+            if time.time() > end or sum(err.values()) >= 5: break
+            try:
+                c = H.get(u, {}).get('c')
+                if not c: m = re.search(r'cafeId=(\d{12}\w+)', get('/cafe/mainIndx.do', cafeUrl=u)); c = m and m[1]; time.sleep(1)
+                p = get('/cafe/mainIndx/cleanup-prtnelapse/vscr.do', cafeId=c, bsnsPk=f'11{c[:3]}-{c[3:12]}') if c else ''
+                if '기본계획수립' not in p: err['화면 다름'] += 1; continue
+                H[u] = dict(d=int(time.time()), c=c, h=history(p)); time.sleep(1)
+            except Exception as e: err[type(e).__name__] += 1
+        f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(H, ensure_ascii=False), encoding='utf-8')
+    up, wait = [], []
+    for q in L:
+        h = H.get(q['oc'], {}).get('h')
+        if h is None: continue
+        A = approved(h); lab.update((k, t) for k, ev in h.items() for _, t in ev)
+        for si in sorted(A):
+            nm, col, d = A[si]
+            if si > q.get('si', -1) and not (q.get('si') == 3 and si < 3): up.append((q['n'], q['s'], nm, d)); q.update({'s': nm, 'si': si, col: d})
+        if q['mst'][1] > q.get('si', -1): q['mst'] = q['mst'][:2] + [0]; wait.append(q['n'])
+    print(f'정보몽땅 인가일: 확인 대상 {len(L)}곳 · 이번에 받음 {len(todo)} · 오류 {dict(err)} · 단계 올림 {len(up)}곳 {up}', flush=True)
+    print(f'  인가일이 아직 없는 곳 {len(wait)}: {wait}', flush=True)
+    print('  이력에 나온 말:', lab.most_common(60), flush=True)
+
+
 if __name__ == '__main__':
     collect(int(sys.argv[1]) if len(sys.argv) > 1 else 20)
