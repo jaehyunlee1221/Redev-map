@@ -5,7 +5,7 @@
   - 전세: 같은 건물·같은 전용(±3㎡)의 가장 최근 전세(월세 0)
   - 남은 기간: 서울 정비사업의 단계별 날짜로 단계 사이 중위 기간을 구해 현재 단계부터 착공까지 + 착공→입주 3.5년
   python -m pipeline.invest → site/data/zinvest.json"""
-import os, json, math, statistics
+import os, re, json, math, statistics
 from collections import defaultdict
 from datetime import date
 from shapely.geometry import shape, Point
@@ -52,16 +52,65 @@ def stage_gaps():
     return step, rem, {f'{a}→{b}': round(v, 1) for (a, b), v in med.items()}, {k: (round(v, 1), len(to_cs[k])) for k, v in rem.items()}
 
 
-def remain_years(p, step, rem=None):
+NEXT = {'zd': 'jo', 'cm': 'jo', 'jo': 'sa', 'sa': 'gc', 'gc': 'cs'}  # 다음 큰 고비
+
+
+def km_left(v, t0):
+    """[(기간, 다음 단계로 갔나)] 중 t0년을 버틴 구역이 앞으로 더 걸리는 시간의 중위 (카플란-마이어). 표본 15곳 미만이거나 절반이 안 넘어갔으면 None"""
+    w = sorted((t - t0, e) for t, e in v if t >= t0); s, n = 1.0, len(w)
+    if n < 15: return None
+    for t, e in w:
+        if e:
+            s *= 1 - 1 / n
+            if s <= .5: return t
+        n -= 1
+    return None
+
+
+def elapsed_adj(rows, now=None, since=2014):
+    """그 단계에 머문 햇수 → 남은 기간을 얼마나 줄이거나 늘릴지 {단계: [0년째, 1년째, …]}
+    2026-12-27 서울 통계: 조합설립은 3년까지 줄다가 4년을 넘기면 다시 늘고(막힌 곳), 관리처분은 지난 만큼 줄어듦. 준공된 구역은 통계에서 빠져 2014년 이후 들어온 구역만 봄"""
+    now = now or date.today().year + (date.today().month - 1) / 12
+    y = lambda s: int(s[:4]) + (int(s[5:7]) - 1) / 12 if s and len(s) >= 7 and s[:4].isdigit() else None
+    out = {}
+    for a, b in NEXT.items():
+        v = []
+        for r in rows:
+            x, z = y(r.get(DATES[a]) or ''), y(r.get(DATES[b]) or '')
+            if x and x >= since and (z or now) >= x and (z or a == 'zd' and not y(r.get(DATES['cm']) or '') or a != 'zd'): v.append(((z or now) - x, bool(z)))
+        L = [km_left(v, t) for t in range(9)]
+        if L[0] is None: continue
+        o, last = [], 0.0
+        for x in L: last = last if x is None else max(-4.0, min(4.0, x - L[0])); o.append(round(last, 1))
+        out[a] = o
+    return out
+
+
+def spent(p, k):
+    d = str(p.get(k) or '')
+    return max((date.today() - date(int(d[:4]), int(d[5:7]), 1)).days / 365.25, 0) if re.fullmatch(r'\d{4}-\d\d.*', d) else None
+
+
+def remain_years(p, step, rem=None, adj=None):
     si = p.get('si', -1)
     if p.get('c') in SMALL + ('모아타운',): return SMALL_Y.get(si, 4.0)
     if si >= 8: return 0
-    if p.get('c') == '도심복합':  # 정부·LH가 밝힌 착공 목표 (없으면 단계로 가정). 지금까지는 목표보다 늦어지는 편
-        return round((max(p['cp'] - date.today().year, 0) if p.get('cp') else 1 if si >= 6 else 6 if p.get('ds') == 0 else 5 if p.get('ds') == 1 else 4) + BUILD_Y, 1)
+    if p.get('c') == '도심복합':
+        # 2021년에 시작해 첫 착공(인천 제물포역)이 2026년 말 예정이고, 그해 지구지정된 곳의 사업승인이 4년 넘게 걸림 → 후보지·예정지구는 정부 착공 목표(선정 4년 뒤)를 쓰지 않음
+        ds = p.get('ds') or 0
+        if si >= 6: w = 1
+        elif p.get('cp') and ds >= 2: w = max(p['cp'] - date.today().year, 1) + .5
+        else: w = {0: 6.5, 1: 6, 2: 5, 3: 2.5}.get(ds, 2)
+        return round(w + BUILD_Y, 1)
     k = STAGE_KEY.get(si)
     yrs = PRE_Y if k is None else 0
     k0 = k or 'zd'
-    if rem and k0 in rem: yrs += rem[k0]  # 그 단계 → 착공 직접 중위
+    if rem and k0 in rem:
+        q = rem[k0]  # 그 단계 → 착공 직접 중위
+        if si == 3 and rem.get('sa'): q = rem['sa'] + min((q - rem['sa']) / 2, 2)  # 건축·통합심의까지 마침 → 조합설립~사업시행 사이의 절반이 남았다고 봄 (가정)
+        elif adj and k in adj and spent(p, k) is not None:
+            t, o = min(spent(p, k), 8), adj[k]; i = int(t); q += o[i] + (o[min(i + 1, 8)] - o[i]) * (t - i)
+        yrs += max(q, .5)
     else:
         for a in ORDER[ORDER.index(k0):-1]: yrs += step[a]
     return round(yrs + BUILD_Y, 1)
@@ -211,6 +260,8 @@ def main():
             polys.setdefault(q['zi'], shape(f['geometry']))
             if any(q.get(k) for k in ('approx', 'sus', 'cut')) or q.get('fs') in ('제한', '촉진'): rough.add(q['zi'])
     step, rem, gaps, rem_log = stage_gaps()
+    adj = elapsed_adj(json.loads((RAW / 'redev_seoul.json').read_text(encoding='utf-8'))) if (RAW / 'redev_seoul.json').exists() else {}
+    print('머문 햇수(0~8년)별 남은 기간 조정:', adj, flush=True)
     med = lambda v: round(statistics.median(v)) if v else None
     out, want, silv = {}, {}, defaultdict(lambda: defaultdict(list))
     trees = {k: STRtree([pt for pt, _, _ in v]) for k, v in src.items() if v}
@@ -269,7 +320,7 @@ def main():
         if not T: continue
         x = [j + len(reps) for j in x]; T = reps + T  # 맨 앞이 대표 매물 (지도의 기본 선택)
         t0 = T[0] if reps else T[next((j for j in range(len(T)) if j not in x), 0)]
-        out[str(i)] = dict(k='apt' if apt else 'villa', n=sum(c for _, c, _ in G), nj=sum(c for _, _, c in G), yr=remain_years(p, step, rem), ap=int(i in rough or i not in polys),
+        out[str(i)] = dict(k='apt' if apt else 'villa', n=sum(c for _, c, _ in G), nj=sum(c for _, _, c in G), yr=remain_years(p, step, rem, adj), ap=int(i in rough or i not in polys),
                            pr=t0[14], ex=t0[3], la=t0[4], gj=t0[5], js=t0[8], by=t0[11], hp=t0[12], at=t0[15], oc=t0[16], of=p.get('of'), kh=stage_k(p), t=T, nr=len(reps), cx=sorted({(pnu[:10], (r.get('aptNm') or '').strip(), int(num(r.get('buildYear')))) for _, r, pnu in box_('rtms') if pnu and r.get('aptNm')}), **(dict(x=x) if x else {}))
     villa_want()
     (OUT / 'gongsi_want.json').write_text(json.dumps(list(want)), encoding='utf-8')  # PC(collect.bat)가 이 목록을 보고 공시가격을 받음

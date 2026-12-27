@@ -870,7 +870,8 @@ function dropRisk(i) {  // 구역이 해제·취소될 위험 → [수준 0 큼�
     : soon <= 365 ? set(1, `${ymd(b)}까지 ${k}을 안 하면 해제 대상 (2년까지 연장 가능)`) : set(2, `${k} 법정 기한 ${ymd(b)}까지 여유 있음`); }
   if (rl) set(1, `${rl[0].slice(0, 4)}년에 해제된 적 있는 자리`);
   if (g >= 4) set(1, `과거 해제된 구역들과 닮은 편 (진행 가능성 ${GL[g - 1]})`);
-  if (+p.si < 0 || p.c === '모아타운') set(1, p.c === '모아타운' ? '주민 반대가 크면 대상지가 취소될 수 있음 (토지등소유자 25% 또는 땅 1/3 반대가 기준)' : '구역 지정 전 후보지라 주민 반대가 크면 고시 없이 취소될 수 있음');
+  if (p.c === '도심복합' && +p.si <= 0) set(1, '초기(2021~22년) 도심복합 후보지 55곳 중 21곳이 이탈했고, 첫 착공까지 5년 넘게 걸림');
+  else if (+p.si < 0 || p.c === '모아타운') set(1, p.c === '모아타운' ? '주민 반대가 크면 대상지가 취소될 수 있음 (토지등소유자 25% 또는 땅 1/3 반대가 기준)' : '구역 지정 전 후보지라 주민 반대가 크면 고시 없이 취소될 수 있음');
   else if (+p.si >= 4 && lv == null) set(2, '사업시행인가를 받아 기한 만료로 해제될 단계는 지남');
   return [lv, L];
 }
@@ -970,7 +971,7 @@ ${row('권리가액 추정', e(r.right), `${r.RO.how} · 비례율 ${r.RO.ratio}
       ${row('초기 투자금', e(r.init), r.pm ? `매수가 전액 — ${r.pm}, 실거주 의무로 전세 끼고 매수 어려움` : b.js ? b.jsaid ? `매수가 − 전세 ${eok(b.js)} (중개사가 설명에 적은 지금 세입자 보증금)` : `매수가 − 전세 ${eok(b.js)} (${b.jsame ? '같은 건물' : '구역 안'} 전용 ±3㎡, ${ymS(b.jym)}${b.jraw ? ` 거래는 ${eok(b.jraw)}지만 ${b.jhp ? '보증보험 한도(공시가격의 126%)와 매수가의 90%' : '공시가격을 몰라 매수가의 80%'}까지만 봄` : ''})` : '매수가 전액 — 같은 전용 전세 거래를 못 찾음')}
       ${row('총 투자금', e(r.total), `프리미엄 + 조합원 분양가 + 세금·비용 ${eok(Math.round(r.cost))} (살 때 취득세 ${eok(Math.round(r.tax))}·중개비, 보유세, 완공 때 취득세${r.rb ? `, 초과이익 부담금 ${r.levy ? eok(Math.round(r.levy / 100) * 100) : '0'}` : ''})`)}
       ${row(`주변 신축 ${r.u}㎡ 시세`, e(r.val))}
-      ${row('안전마진', `<span style="color:${r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.gain)}</span>`, `신축 시세 − 총 투자금 · 남은 기간 약 ${r.yr}년${r.ann != null ? ` · 연 ${(r.ann * 100).toFixed(1)}% (분담금·전세금 내는 시점 반영)` : ''}`)}
+      ${row('안전마진', `<span style="color:${r.gain >= 0 ? 'var(--ok)' : 'var(--bad)'}">${e(r.gain)}</span>`, `신축 시세 − 총 투자금 · 남은 기간 약 ${r.yr}년(과거 서울 구역 기록과 지금 단계에 머문 햇수로 추정)${r.ann != null ? ` · 연 ${(r.ann * 100).toFixed(1)}% (분담금·전세금 내는 시점 반영)` : ''}`)}
     </table>
     ${r.low ? judgeHtml(i, r) : ''}
     <div style="font-size:11px;margin-top:4px">매물 호가 <input type="number" inputmode="numeric" value="${b.ask || ''}" placeholder="${b.now}" style="width:84px;padding:3px" onchange="setAsk(${i},${r.j},this.value)">만원 <span style="color:#9ca3af">위에서 비슷한 거래를 고르고 호가를 넣으면 그 값으로 계산</span></div>

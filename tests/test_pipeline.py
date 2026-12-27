@@ -540,7 +540,7 @@ def test_special_rules(tmp_path, monkeypatch):
     from pipeline import redev, special
     from pipeline.rules import blocked, caution
     from pipeline.invest import remain_years
-    p = dict(c='도심복합', si=5, ok='2020-01-02'); q = dict(c='도심복합', si=0, cp=2099)
+    p = dict(c='도심복합', si=5, ok='2020-01-02'); q = dict(c='도심복합', si=0, ds=2, cp=2099)
     assert blocked(p, '11380') and not caution(p) and not blocked(q, '11380') and '무주택' in caution(q) and remain_years(q, {}) > 50
     assert blocked(dict(c='역세권장기전세', t='장기전세주택', si=5), '11440') and not blocked(dict(c='역세권장기전세', t='장기전세주택', si=4), '11440')
     # 경계 → 사업 점 (이름은 가까운 것만)
@@ -936,3 +936,15 @@ def test_sintong_dates():
 def test_post_tone():
     from pipeline.risk import tone
     assert [tone(t) for t in ('신향빌라 재건축사업 정비구역 해제기한 연장 고시', '○○구역 정비구역 해제 고시', '정비사업전문관리업자 행정처분(업무정지) 취소 공고', '조합설립계획 공고')] == [2, 1, 0, 0]
+
+
+def test_remaining_years_use_time_already_spent():
+    """같은 단계라도 머문 햇수에 따라 남은 기간이 다름. 심의를 마친 곳은 조합설립 직후보다 짧음"""
+    from datetime import date
+    from pipeline.invest import km_left, remain_years
+    assert km_left([(k / 10, True) for k in range(1, 41)], 0) == 2.0 and km_left([(1, True)] * 5, 0) is None
+    y = date.today().year; d = lambda n: f'{y - n}-{date.today().month:02d}-01'
+    rem, adj = dict(zd=12.7, cm=12.7, jo=8.4, sa=5.0, gc=3.2, ij=2.8), dict(jo=[0, -1, -1.7, -2, -.3, -.3, 0, 0, 0], gc=[0, -.7, -1.1, -1.9, -2.6, -3, -3, -3, -3])
+    f = lambda si, **k: remain_years(dict(si=si, **k), {}, rem, adj)
+    assert 11.8 <= f(2, jo=d(0)) <= 11.9 and 9.8 <= f(2, jo=d(3)) <= 10 and f(2, jo=d(6)) == 11.9
+    assert f(3, jo=d(3)) == 10.2 and remain_years(dict(c='도심복합', si=-1, ds=0, cp=y + 4), {}) == 10 and f(5, gc=d(8)) == 4.0 and f(2) == 11.9
