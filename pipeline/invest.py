@@ -359,7 +359,7 @@ def stage_k(p):
     """빌라 감정가 ÷ 지금 공시가격. 감정은 개발이익을 빼는데 공시가격은 사업이 진행될수록 기대가 붙어 오르므로 배율이 내려감.
     2026-12-27 중개사가 설명에 적은 실제 감정가·프리미엄 24건: 사업시행인가 뒤 재개발 6구역 중위 1.1, 조합설립 1구역 1.5, 추진위 1구역 1.6, 가로주택 1.2·1.9. 초기는 2026년 고시 2곳(1.95·2.0)보다 조금 박하게"""
     si, of = p.get('si', -1), p.get('of') or {}
-    if si <= 0: return min(of.get('kh', KH), 2.0)
+    if si <= 0: return min(of['kh'], 2.0) if of.get('kh') and of.get('py', 0) >= 2025 else KH  # 고시 배율은 그해 공시가격에 곱하는 값이라 오래된 것은 안 씀
     if p.get('c') in SMALL: return 1.6 if si == 1 else 1.5
     return {1: 1.6, 2: 1.4, 3: 1.25}.get(si, 1.1)
 
@@ -413,6 +413,7 @@ def calc(b, v, u=84):
     if a is None: return None
     of = b.get('of') or {}
     right = a * of.get('r', RATIO) / 100
+    if b['k'] == 'villa' and not b.get('at'): right = min(right, b['pr'])
     val = v.get(f'v{u}') or v['v84']
     sale = of.get(f's{u}') or val / v.get('sm', 1) * (MEMA if b['k'] == 'apt' else MEM) / 100 * (1.1 if u == 84 else 1)
     total = b['pr'] - right + sale + tax(b['pr'])

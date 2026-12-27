@@ -890,7 +890,7 @@ def test_stage_k():
     from pipeline.invest import stage_k
     k = [stage_k({'si': s}) for s in (-1, 0, 1, 2, 3, 4, 5)]
     assert k == sorted(k, reverse=True) and k[0] == 1.8 and k[-1] == 1.1
-    assert stage_k({'si': 0, 'of': {'kh': 2.5}}) == 2.0 and stage_k({'si': 4, 'of': {'kh': 2.5}}) == 1.1 and stage_k({'si': 4, 'c': '가로주택'}) == 1.5
+    assert stage_k({'si': 0, 'of': {'kh': 2.5, 'py': 2025}}) == 2.0 and stage_k({'si': 0, 'of': {'kh': 2.5, 'py': 2023}}) == 1.8 and stage_k({'si': 4, 'of': {'kh': 2.5}}) == 1.1 and stage_k({'si': 4, 'c': '가로주택'}) == 1.5
 
 
 def test_said_zone_moves_only_from_rough():
