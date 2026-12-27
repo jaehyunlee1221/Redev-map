@@ -987,3 +987,20 @@ def test_history():
     assert h == {'조합설립인가': [('2026-08-12', '(변경)인가신청'), ('2026-09-10', '(변경)인가')]}
     assert approved(h, '2026-12-27') == {2: ('조합설립', 'jo', '2026-09-10')}
     assert approved(history(li('조합설립인가', [('2026- 08- 12', '(변경)인가신청')])), '2026-12-27') == {}
+
+
+def test_oldapt_remodel():
+    from pipeline.oldapt import remodel, HAN
+    s, e, v, m = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058)  # 더샵둔촌포레: 분담금 약 2.6억, 전용 93~95㎡, 74세대 증가
+    assert 22000 < s < 33000 and 90 < e < 100 and 70 <= m <= 80
+    assert remodel(10000, 350, 400, 80, 200000)[3] <= 400 * .15  # 세대 증가는 법 상한 15%
+    assert HAN('목동우성2차 아파트') == '목동우성2'
+
+
+def test_oldapt_merge_drops_rental_lot():
+    from pipeline.oldapt import merge
+    b = lambda n, h: dict(bldNm=n, useAprDay='20000101', hhldCnt=h, grndFlrCnt=15, mainPurpsCdNm='공동주택', vlRatEstmTotArea=h * 100, totArea=0, vlRat=0)
+    P = dict.fromkeys('ABC', 1)
+    O = {'_v': 1, 'A': dict(ol=100, ot='개인', jm='대'), 'B': dict(ol=0, pub=1, ot='국공유', jm='대'), 'C': dict(ol=0, dp='A', ot='개인', jm='대')}
+    (ks, _, y, n, fa, _), = merge({'A': [b('가나', 100)], 'B': [b('가나', 80)]}, P, O)
+    assert ks == ['A', 'C'] and n == 100 and fa == 10000 and y == 2000  # 임대동 땅은 빼고, 대표 지번이 같은 딸린 땅은 넣음

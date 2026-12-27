@@ -81,6 +81,7 @@
   <button id="gl">용어·주의</button>
   <button id="sp">역세권·도심복합</button>
   <button id="cd">숨은 후보</button>
+  <button id="oa">오래된 아파트</button>
   <button id="ch">변경 소식</button>
   <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="zn" checked>정비사업</label>
   <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="zs2" checked>소규모·역세권</label>
@@ -168,7 +169,7 @@ const STAGES = ['구역지정', '추진위', '조합설립', '건축심의', '�
 const SCOL = ['#fcd34d', '#fb923c', '#f97316', '#ea580c', '#dc2626', '#be123c', '#9d174d', '#6d28d9', '#374151'];
 const scol = i => SCOL[i] ?? '#9ca3af';
 const DLAB = [['zd', '구역지정'], ['cm', '추진위 승인'], ['jo', '조합설립 인가'], ['sa', '사업시행 인가'], ['gc', '관리처분 인가'], ['ij', '이주 시작'], ['cs', '착공']];
-let Z = [], ZP = [], CD = [], CH = null, RK = null, FE = null;  // FE 재건축 사업성 (zfeas.json) · RK 해제 위험·행정기관 소식 (zrisk.json)
+let Z = [], ZP = [], CD = [], CH = null, RK = null, FE = null, OA = null;  // OA 정비구역 밖 오래된 아파트 (oldapt.json) · FE 재건축 사업성 (zfeas.json) · RK 해제 위험·행정기관 소식 (zrisk.json)
 // 서울플랜+에서 덧붙인 사업 유형 (c) → 테두리 색. 정비사업(서울시 통계)은 c 없음
 const CCOL = { '신통기획': '#2563eb', '정비사업': '#111827', '모아타운': '#059669', '가로주택': '#0d9488', '소규모재건축': '#0d9488', '소규모재개발': '#0d9488',
   '자율주택': '#0d9488', '역세권활성화': '#7c3aed', '역세권장기전세': '#7c3aed', '역세권안심주택': '#a78bfa',
@@ -232,7 +233,7 @@ map.on('style.load', async () => {
   if (ready) return; ready = true;  // 배경지도를 예비로 바꿔도 한 번만
   try { V = (await (await fetch('data/version.json', { cache: 'no-store' })).json()).v; } catch (e) {}
   const J = f => { const p = fetch(D(f)).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); }); p.catch(() => {}); return p; };  // 한꺼번에 받기 시작하고, 그리는 순서대로 기다림
-  const jz = J('zones.geojson'), jp = J('zonepoly.geojson'), js = J('zscore.json'), jv = J('zvalue.json'), ji = J('zinvest.json'), jc = J('cands.geojson'), jh = J('changes.json'), jx = J('zspecial.json'), jr = J('zprice.json'), jo = J('zown.json'), jk = J('zrisk.json'), je = J('zfeas.json');
+  const jz = J('zones.geojson'), jp = J('zonepoly.geojson'), js = J('zscore.json'), jv = J('zvalue.json'), ji = J('zinvest.json'), jc = J('cands.geojson'), jh = J('changes.json'), jx = J('zspecial.json'), jr = J('zprice.json'), jo = J('zown.json'), jk = J('zrisk.json'), je = J('zfeas.json'), jq = J('oldapt.json');
   dongs = await J('dongs.geojson');
   map.addSource('dongs', { type: 'geojson', data: dongs });
   map.addSource('parcels', { type: 'vector', url: 'pmtiles://' + new URL(D('parcels.pmtiles'), location.href).href });
@@ -281,6 +282,12 @@ map.on('style.load', async () => {
     map.addLayer({ id: 'c-fill', type: 'fill', source: 'cands', layout: { visibility: 'none' }, paint: { 'fill-color': '#0891b2', 'fill-opacity': 0.22 } });
     map.addLayer({ id: 'c-line', type: 'line', source: 'cands', layout: { visibility: 'none' }, paint: { 'line-color': '#0e7490', 'line-width': 2, 'line-dasharray': [2, 1] } });
   } catch (e) { $('cd').style.display = 'none'; }
+  try {  // 정비구역 목록에 없는 오래된 아파트. 목록을 열 때만 지도에 표시
+    OA = await jq;
+    map.addSource('olda', { type: 'geojson', data: fc(OA.a.map((o, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [o.x, o.y] }, properties: { i, n: o.n, v: oaV(o)[0] } }))) });
+    map.addLayer({ id: 'oa-pt', type: 'circle', source: 'olda', layout: { visibility: 'none' }, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 15, 8], 'circle-color': ['match', ['get', 'v'], 3, '#15803d', 2, '#2563eb', 1, '#7c3aed', '#9ca3af'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
+    map.addLayer({ id: 'oa-lb', type: 'symbol', source: 'olda', minzoom: 13.5, layout: { visibility: 'none', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true }, paint: { 'text-color': '#111827', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+  } catch (e) { $('oa').style.display = 'none'; }
   try { RK = await jk; } catch (e) {}
   try { FE = await je; } catch (e) {}
   try { CH = await jh; } catch (e) { $('ch').style.display = 'none'; }
@@ -329,6 +336,8 @@ map.on('click', e => {
   if (z) return zonePopup(Z[z.properties.zi]);  // 렌더된 점이 아니라 원본으로 (해제위험 등급·경계는 원본 index로 찾음)
   const cd = map.getLayer('c-fill') && map.queryRenderedFeatures(e.point, { layers: ['c-fill'] })[0];
   if (cd) return candPopup(CD[cd.properties.i], e.lngLat);
+  const oa = map.getLayer('oa-pt') && map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: ['oa-pt'] })[0];
+  if (oa) return oaPopup(OA.a[oa.properties.i]);
   const zp = map.getLayer('zp-fill') && map.queryRenderedFeatures(e.point, { layers: ['zp-fill'] })[0]?.properties;
   lastClick = e;
   // 필지 색칠을 끈 상태면 확대해도 구역 안을 누르면 구역 정보 (필지 정보는 팝업의 링크로)
@@ -1274,6 +1283,50 @@ function candPanel() {
   ['cg', 'cs', 'ch_rel'].forEach(id => $(id).onchange = candPanel);
   $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const f = CD[+el.dataset.i], c = f.geometry.coordinates[0]; fly(c[0]); candPopup(f); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
+// ---------- 정비구역 밖 오래된 아파트: 재건축 vs 리모델링 ----------
+const OAC = ['#6b7280', '#7c3aed', '#2563eb', '#15803d'], OAL = ['둘 다 어려움', '리모델링이 나음', '재건축이 나음', '둘 다 해볼 만'];
+function oaV(o) {  // → [판정, 재건축 되나, 리모델링 되나]
+  const b = o.rb.r != null && o.rb.r >= 80 && o.rb.g > 0, m = o.rm.g > .05 * (o.pr + o.rm.sh) && !(o.st && o.st[1] === 'x' && b);
+  return [b && m ? 3 : b ? 2 : m ? 1 : 0, b, m];
+}
+const oaShow = v => ['oa-pt', 'oa-lb'].forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none'));
+const oaYr = (o, k) => { const x = o[k], v = k === 'rb' ? (o.u === 84 ? o.v84 : o.v59) : o.rm.v, a = o.pr + taxOf(o.pr) + x.sh; return (Math.pow(v / Math.max(a, 1), 1 / OA[k]) - 1) * 100; };
+function oaPopup(o) {
+  document.querySelectorAll('.maplibregl-popup').forEach(x => x.remove());
+  const [v, b, m] = oaV(o), rb = o.rb, rm = o.rm, sg = x => x < 0 ? `<span style="color:var(--ok)">${eok(-x)} 돌려받음</span>` : eok(x), gg = x => `<b style="color:var(--${x > 0 ? 'ok' : 'bad'})">${x > 0 ? '+' : '−'}${eok(Math.abs(x))}</b>`;
+  const tr = (l, a, c) => `<tr><td style="color:#6b7280">${l}</td><td style="text-align:right">${a}</td><td style="text-align:right">${c}</td></tr>`, no = rb.r == null;
+  const why = [no ? `지금 용적률이 ${o.f0}%라 ${o.zn.replace('지역', '')} 상한 ${rb.far}%까지 다 올려도 세대가 거의 안 늘어 일반분양 수입이 없음` : rb.r < 80 ? `비례율 ${rb.raw}%: 용적률 ${o.f0}% → ${rb.far}%, 세대당 대지 ${PY(o.la)}평으로는 분담금이 큼` : '', rb.left ? `준공 30년까지 ${rb.left}년 남아 아직 재건축 연한 전` : '',
+    !m && !no && b ? '리모델링은 넓어지는 만큼 공사비가 더 들어 이득이 작음' : ''].filter(Boolean);
+  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '320px' }).setLngLat([o.x, o.y]).setHTML(`<span class="badge" style="background:${OAC[v]}">${OAL[v]}</span> <b style="font-size:14px">${o.n}</b><br><span style="color:#6b7280">${o.gu} ${o.d} · ${o.by}년 · ${fmt(o.hh)}세대 · 정비구역 아님</span>
+    ${o.st ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#eff6ff;font-size:12px"><b>추진 상황</b> ${o.st[0]}${o.st[2] ? ` <span style="color:#9ca3af">${o.st[2]} 확인</span>` : ''} <a href="${o.st[3]}" target="_blank" rel="noopener">출처</a></div>` : '<div class="note" style="margin-top:4px">추진 여부는 확인되지 않았습니다. 구청 주택과·관리사무소에 물어보세요.</div>'}
+    <table style="width:100%;margin-top:6px;font-size:12px"><tr><td></td><td style="text-align:right"><b>재건축</b></td><td style="text-align:right"><b>리모델링</b></td></tr>
+      ${tr('지금 집 (평균 전용 ' + Math.round(o.e) + '㎡)', eok(o.pr), eok(o.pr))}${tr('분담금', no ? '–' : sg(rb.sh), sg(rm.sh))}${tr('받는 집', no ? '–' : `새 전용 ${o.u}㎡`, `전용 ${rm.e}㎡쯤`)}${tr('완공 후 값', no ? '–' : eok(o.u === 84 ? o.v84 : o.v59), eok(rm.v))}${tr('차익 (세금·이자 전)', no ? '–' : gg(rb.g), gg(rm.g))}
+      ${tr('걸리는 시간', no ? '–' : `약 ${OA.rb}년`, `약 ${OA.rm}년`)}${tr('연 수익률', no ? '–' : oaYr(o, 'rb').toFixed(1) + '%', oaYr(o, 'rm').toFixed(1) + '%')}${tr('세대수', no ? '늘지 않음' : `${fmt(o.hh)} → ${fmt(rb.pu)}`, `${fmt(o.hh)} → ${fmt(o.hh + rm.m)}`)}${tr('비례율', no ? '–' : `<b>${rb.r}%</b>${rb.raw > rb.r ? ` (계산 ${rb.raw}%)` : ''}`, '–')}</table>
+    ${why.length ? `<div style="font-size:12px;margin-top:4px">${why.map(t => '· ' + t).join('<br>')}</div>` : ''}
+    ${o.w ? '<div style="font-size:12px;margin-top:4px;color:#92400e">주변 새 아파트가 유난히 비싼 곳이라 완공 후 값이 부풀었을 수 있습니다.</div>' : ''}
+    <div style="color:#6b7280;font-size:11px;margin-top:6px">용적률 ${o.f0}% · 세대당 대지 ${PY(o.la)}평 · ${o.zn}. 단지 평균 집 기준 어림이라 순위를 가리는 데만 쓰세요. 연 수익률은 분담금을 처음에 다 낸다고 보고 취득세만 뺀 값. 재건축 시간은 안전진단·구역지정부터, 리모델링은 조합설립부터 잡았습니다. 리모델링은 완공 단지 2곳이 앱이 보는 새 아파트 시세의 86~88%에 거래돼 87%로 놓았고, 재건축 초과이익 부담금은 뺐습니다. 재건축은 조합설립인가 뒤 사면 새 집을 못 받지만, 그 규정(도시정비법 39조)에 리모델링 조합은 적혀 있지 않습니다. 계약 전 조합·구청에 확인하세요.</div>`).addTo(map);
+  seat([o.x, o.y]);
+}
+function oaPanel() {
+  const g = (id, d) => $(id)?.value ?? d, gu = g('oa_g', ''), so = g('oa_s', 'b'), st = g('oa_t', ''), q = g('oa_q', ''), cap = +g('oa_c', 0), nz = t => String(t).replace(/\s/g, '').toLowerCase();
+  const v = { b: o => -(o.rb.r == null ? -99 : o.rb.raw), m: o => -oaYr(o, 'rm'), y: o => -(o.rb.r == null ? -99 : oaYr(o, 'rb')), p: o => o.pr, f: o => o.f0 }[so];
+  const L = OA.a.filter(o => (!gu || o.gu === gu) && (!cap || o.pr <= cap * 1e4) && (!q || nz(o.gu + o.d + o.n).includes(nz(q))) && (!st || (st === 's' ? o.st : st === 'r' ? 'rw'.includes(o.st?.[1] || '-') : st === 'n' ? 'xb'.includes(o.st?.[1] || '-') : oaV(o)[0] === +st))).sort((a, b) => v(a) - v(b));
+  const gus = [...new Set(OA.a.map(o => o.gu))].sort(), op = (k, l, x) => `<option value="${k}" ${String(k) === String(x) ? 'selected' : ''}>${l}</option>`, S = id => `id="${id}" style="width:49%;padding:6px;margin-bottom:6px"`;
+  candShow(false); oaShow(true);
+  $('panel').innerHTML = `<button class="x" onclick="oaShow(false);$('panel').style.display='none'">×</button><h3>오래된 아파트 ${L.length}곳</h3>
+    <div class="note" style="margin:0 0 6px">정비구역이 아닌 서울 아파트(준공 25년 이상, 150세대 이상)를 <b>재건축과 리모델링 두 가지로</b> 어림했습니다. 추진 여부가 확인된 곳은 따로 표시합니다.</div>
+    <input id="oa_q" type="search" value="${escT(q)}" placeholder="단지·동 이름" style="width:100%;padding:8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px">
+    <select ${S('oa_g')}>${op('', '전체 구', gu)}${gus.map(x => op(x, x, gu)).join('')}</select>
+    <select ${S('oa_t')}>${[['', '전체'], ['s', '추진 상황 확인된 곳'], ['r', '리모델링 추진 중'], ['n', '중단·재건축으로 바꿈'], [3, OAL[3]], [2, OAL[2]], [1, OAL[1]], [0, OAL[0]]].map(([k, l]) => op(k, l, st)).join('')}</select>
+    <select ${S('oa_c')}>${[[0, '값 상관없음'], [8, '8억 이하'], [12, '12억 이하'], [15, '15억 이하'], [20, '20억 이하'], [25, '25억 이하']].map(([k, l]) => op(k, l, cap)).join('')}</select>
+    <select ${S('oa_s')}>${[['b', '재건축 비례율 순'], ['y', '재건축 수익률 순'], ['m', '리모델링 수익률 순'], ['p', '값 낮은 순'], ['f', '용적률 낮은 순']].map(([k, l]) => op(k, l, so)).join('')}</select>
+    <div id="oa_l">${L.slice(0, 100).map(o => { const x = oaV(o)[0]; return `<div class="zi" data-i="${OA.a.indexOf(o)}"><span class="badge" style="background:${OAC[x]}">${OAL[x]}</span> <b>${o.n}</b> <span style="color:#6b7280">${o.gu} ${o.d}</span><br>
+      <span style="font-size:12px">재건축 ${o.rb.r == null ? '세대가 안 늘어 어려움' : `비례율 ${o.rb.r}% · 분담금 ${o.rb.sh < 0 ? '환급' : eok(o.rb.sh)}`} / 리모델링 ${o.rm.sh < 1000 ? '분담금 거의 없음' : `분담금 ${eok(o.rm.sh)}`}</span><br><span style="color:#6b7280;font-size:11px">평균 ${eok(o.pr)} · ${o.by}년 · ${fmt(o.hh)}세대 · 용적률 ${o.f0}%${o.st ? ` · <b style="color:#1d4ed8">${o.st[0]}</b>` : ''}</span></div>`; }).join('') || '<div class="note">맞는 단지가 없습니다. 정비구역에 든 단지는 정비사업 목록에 있고, 임대 단지와 최근 거래가 없는 단지, 대장의 용적률이 이상한 단지는 뺐습니다.</div>'}</div>
+    ${L.length > 100 ? '<div class="note">앞 100곳만 표시</div>' : ''}`;
+  closePop(); $('panel').style.display = 'block';
+  ['oa_g', 'oa_s', 'oa_t', 'oa_c', 'oa_q'].forEach(id => $(id).onchange = oaPanel);
+  $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const o = OA.a[+el.dataset.i]; fly([o.x, o.y]); oaPopup(o); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+}
 function changePanel() {  // 지난 배포와 비교해 바뀐 구역
   closePop();
   const L = CH?.log || [], col = { '단계': '#2563eb', '신규': '#16a34a', '빠짐': '#6b7280', '해제': '#dc2626' };
@@ -1330,6 +1383,7 @@ function wordPanel() {  // 처음 보는 사람을 위한 말풀이와 피해야
   closePop(); $('panel').style.display = 'block'; $('panel').scrollTop = 0;
 }
 $('cd').onclick = () => $('panel').style.display === 'block' && $('cg') ? (candShow(false), $('panel').style.display = 'none') : candPanel();
+$('oa').onclick = () => $('panel').style.display === 'block' && $('oa_g') ? (oaShow(false), $('panel').style.display = 'none') : oaPanel();
 $('nv').onclick = minePanel;
 $('gl').onclick = wordPanel;
 $('fd').onclick = findPanel;

@@ -47,6 +47,7 @@ def complexes(loc, age=60):
         for b, (lo, hi) in BANDS.items():  # 같은 평형의 가장 최근 거래
             band = [x for x in v if lo <= x[3] < hi]
             if band: last[b] = recent(band, lambda ym: now(p5, ym))  # (연월, 거래 수, 금액)
+        pn = statistics.median(a / ar * now(p5, ym) for ym, _, a, ar in sorted(v, reverse=True)[:12])  # 평형 상관없이 최근 거래 12건을 지금 시세로
         v = [a / ar for _, _, a, ar in v]
         xy, _ = loc.find(gu.get(sgg), f'{umd} {jb}')
         if not xy: continue
@@ -57,7 +58,7 @@ def complexes(loc, age=60):
                 hh[p10] = defaultdict(int)
                 for b in rd(sgg, f'{p10}_bldgs.json') or []: hh[p10][pnu_of(b)] += int(num(b.get('hhldCnt')))
             h = hh[p10].get(f'{p10}{"2" if san else "1"}{bun:04d}{ji:04d}') or None
-        out.append(dict(n=nm, by=by, x=xy[0], y=xy[1], ppm=statistics.median(v), k=len(v), hh=h, sgg=sgg, last=last))
+        out.append(dict(n=nm, by=by, x=xy[0], y=xy[1], ppm=statistics.median(v), k=len(v), hh=h, sgg=sgg, last=last, pn=pn, pnu=f'{p10}{"2" if san else "1"}{bun:04d}{ji:04d}' if p10 and bun is not None else None))
     return out
 
 
@@ -389,6 +390,23 @@ def main():
     vs = sorted(v['v84'] for v in out.values())
     if vs: print(f"  84㎡ 중위 {vs[len(vs) // 2] / 1e4:.1f}억 (10% {vs[len(vs) // 10] / 1e4:.1f}억 ~ 90% {vs[len(vs) * 9 // 10] / 1e4:.1f}억)", flush=True)
 
+
+    def newval(x, y, zh, sgg, me=None):
+        """아무 자리나 '여기 새 아파트라면' 값 → {59, 84}. 구역 계산과 같은 방식"""
+        zl, o = where(x, y), {}
+        for b in BANDS:
+            S = [t for t in pick(x, y, zh, cs, b, me, sgg)[0] if t[1] is not me]
+            c0 = wgeo([(c['last'][b][2] * loc_adj(zl, c.get('loc'), lk) * size_adj(zh, c['hh'], beta), w) for _, c, w in S]) if S else None
+            q = L0.at(x, y, zh, b, zl, me=me)
+            if c0 and q: o[b] = min(mix(c0, q[0], zh, min(t[0] for t in S)), c0 * (1.5 if zh >= 300 else 1.25))
+            elif c0 or q: o[b] = c0 or q[0]
+            else: return None
+        return {b: round(v / 100) * 100 for b, v in o.items()}
+    try:
+        from .oldapt import run, check
+        check(al, newval); run(al, newval)
+    except Exception:
+        import traceback; traceback.print_exc()  # 오래된 아파트가 실패해도 구역 시세는 그대로
 
 if __name__ == '__main__':
     main()
