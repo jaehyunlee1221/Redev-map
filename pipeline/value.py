@@ -47,6 +47,7 @@ def complexes(loc, age=60):
         for b, (lo, hi) in BANDS.items():  # 같은 평형의 가장 최근 거래
             band = [x for x in v if lo <= x[3] < hi]
             if band: last[b] = recent(band, lambda ym: now(p5, ym))  # (연월, 거래 수, 금액)
+        pn = statistics.median(a / ar * now(p5, ym) for ym, _, a, ar in sorted(v, reverse=True)[:12])  # 평형 상관없이 최근 거래 12건을 지금 시세로
         v = [a / ar for _, _, a, ar in v]
         xy, _ = loc.find(gu.get(sgg), f'{umd} {jb}')
         if not xy: continue
@@ -57,7 +58,7 @@ def complexes(loc, age=60):
                 hh[p10] = defaultdict(int)
                 for b in rd(sgg, f'{p10}_bldgs.json') or []: hh[p10][pnu_of(b)] += int(num(b.get('hhldCnt')))
             h = hh[p10].get(f'{p10}{"2" if san else "1"}{bun:04d}{ji:04d}') or None
-        out.append(dict(n=nm, by=by, x=xy[0], y=xy[1], ppm=statistics.median(v), k=len(v), hh=h, sgg=sgg, last=last))
+        out.append(dict(n=nm, by=by, x=xy[0], y=xy[1], ppm=statistics.median(v), k=len(v), hh=h, sgg=sgg, last=last, pn=pn, pnu=f'{p10}{"2" if san else "1"}{bun:04d}{ji:04d}' if p10 and bun is not None else None))
     return out
 
 
@@ -373,7 +374,7 @@ def main():
             if not q: continue
             k = ks if zh and zh < 100 else 1
             c0, lv = o[f'v{b}'], q[0] * k
-            v = min(mix(c0, lv, zh, dn), c0 * 1.25)  # 올리는 쪽은 +25%까지만 (구축값에 재건축 기대가 섞여 있을 수 있음)
+            v = min(mix(c0, lv, zh, dn), c0 * (1.5 if zh and zh >= 300 else 1.25))  # 올리는 쪽 한도: 작은 사업은 +25%, 300세대 이상은 +50% (목동·용산처럼 가까운 새 아파트가 없는 곳. 외부 분석 43곳과 견줘 과하게 높아지는 곳 없음)
             if zh and zh < 300 and b == 84: t = L0.at(x, y, 300, b, zl); o['sm'] = round(min(lv / t[0], 1), 3)  # 소단지 할인 (짓는 값은 비슷하므로 분양가 계산에서 되돌림)
             o[f'c{b}'], o[f'l{b}'], o[f'v{b}'], o[f'r{b}'], o['ln'] = c0, round(lv / 100) * 100, round(v / 100) * 100, round(v / c0, 3), q[1]; o['w'] = mix_w(zh, dn)
         nr = sorted((math.hypot((c['x'] - x) * 88300, (c['y'] - y) * 110540), id(c), c) for c in al if (c['hh'] or 0) >= 100 and c['last'] and abs(c['x'] - x) < .012 and abs(c['y'] - y) < .0095 and north(c['x'], c['y']) == north(x, y))[:4]
@@ -389,6 +390,23 @@ def main():
     vs = sorted(v['v84'] for v in out.values())
     if vs: print(f"  84㎡ 중위 {vs[len(vs) // 2] / 1e4:.1f}억 (10% {vs[len(vs) // 10] / 1e4:.1f}억 ~ 90% {vs[len(vs) * 9 // 10] / 1e4:.1f}억)", flush=True)
 
+
+    def newval(x, y, zh, sgg, me=None):
+        """아무 자리나 '여기 새 아파트라면' 값 → {59, 84}. 구역 계산과 같은 방식"""
+        zl, o = where(x, y), {}
+        for b in BANDS:
+            S = [t for t in pick(x, y, zh, cs, b, me, sgg)[0] if t[1] is not me]
+            c0 = wgeo([(c['last'][b][2] * loc_adj(zl, c.get('loc'), lk) * size_adj(zh, c['hh'], beta), w) for _, c, w in S]) if S else None
+            q = L0.at(x, y, zh, b, zl, me=me)
+            if c0 and q: o[b] = min(mix(c0, q[0], zh, min(t[0] for t in S)), c0 * (1.5 if zh >= 300 else 1.25))
+            elif c0 or q: o[b] = c0 or q[0]
+            else: return None
+        return {b: round(v / 100) * 100 for b, v in o.items()}
+    try:
+        from .oldapt import run, check
+        check(al, newval); run(al, newval)
+    except Exception:
+        import traceback; traceback.print_exc()  # 오래된 아파트가 실패해도 구역 시세는 그대로
 
 if __name__ == '__main__':
     main()
