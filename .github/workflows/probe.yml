@@ -6,4 +6,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip -q install requests && python probe.py
-        env: { K: '${{ secrets.DATA_GO_KR_KEY }}' }
+        env: { SEOUL_API_KEY: '${{ secrets.SEOUL_API_KEY }}' }
