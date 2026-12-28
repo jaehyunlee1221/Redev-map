@@ -2,17 +2,8 @@ on: {push: {branches: [probe-cleanup]}}
 jobs:
   p:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - run: |
-          pip -q install requests
-          python - <<'P'
-          import requests,re
-          S=requests.Session();S.headers['User-Agent']='Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'
-          B='https://cleanup.seoul.go.kr'
-          t=S.get(B+'/cafe/mainIndx.do',params={'cafeUrl':'Jayangdong'}).text
-          print('MAIN',len(t),re.findall(r'<iframe[^>]*>',t),re.findall(r'.{80}cntntsUrl.{120}',t)[:4], '26.09.10' in t)
-          for u in ('/cafe/mainIndx/cleanup-prtnelapse/vscr.do?cafeId=215900001184O96&bsnsPk=11215-900001184','/cafe/mainIndx/vscr.do?cafeId=215900001184O96','/cafe/mainIndx/main.do?cafeId=215900001184O96'):
-              r=S.get(B+u);x=r.text;print('==',u,r.status_code,len(x));i=x.find('조합설립인가')
-              y=re.sub(r'\s+',' ',x[max(0,x.find('기본계획수립')-600):])
-              print(y[:9000])
-          P
+      - uses: actions/checkout@v4
+      - run: pip -q install requests && python probe.py
+        env: { K: '${{ secrets.DATA_GO_KR_KEY }}' }
