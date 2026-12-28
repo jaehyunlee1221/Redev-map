@@ -33,7 +33,7 @@ def remodel(ba, f0, n, e, v84, k=1, cost=None):
     return share, e2, v84 * RM_K * (e2 / 84) ** EL, m
 
 
-def merge(B, P, O={}):
+def merge(B, P, O={}, tn={}):
     """같은 동 안에서 이름과 준공연도가 같은 필지를 한 단지로 → [(pnu 목록, 이름, 연도, 세대, 용적률 연면적, 대장 용적률)]
     한 단지 땅이 여러 필지면 토지대장이 대표 지번(dp)을 적어둠 → 건물 없는 딸린 필지까지 넣음. 같은 이름의 임대동 땅(소유자가 구청·공사뿐)은 뺌"""
     res = {k: [b for b in L if int(num(b.get('hhldCnt'))) >= 10 and num(b.get('grndFlrCnt')) >= 5 and '공동주택' in (b.get('mainPurpsCdNm') or '')] for k, L in B.items() if k in P}
@@ -42,17 +42,19 @@ def merge(B, P, O={}):
     kids = defaultdict(list)
     for k, v in own.items():
         if k in P and not v.get('pub') and v.get('jm') in (None, '대'): kids[rep(k)].append(k)  # 구·시유지 도로·공원은 재건축 대지가 아님
+    hn = lambda H: sum(int(num(b.get('hhldCnt'))) for b in H)
     G, at = [], {}
     for k, H in res.items():
         if not H: continue
         nm = statistics.mode([HAN(b.get('bldNm')) or '?' for b in H]); y = year(H)
-        keys = [(rep(k), y)] + ([(nm, y)] if nm != '?' else [])
-        g = next((at[q] for q in keys if q in at), None)
-        if g is None: g = [set(), nm, y]; G.append(g)
-        g[0] |= {k, *kids.get(rep(k), [])}
-        for q in keys: at[q] = g
+        g = at.get((rep(k), y))
+        if g is None and nm != '?':  # 이름·연도가 같아도 거래 단지명이 다르거나(상계주공1·3·11단지…) 100m 넘게 떨어져 있으면 다른 단지
+            t = tn.get(k, set())
+            g = next((h for h in G if h[1:3] == [nm, y] and (t & h[3] if t and h[3] else min(hn(H), h[4]) < 150) and (not hasattr(P[k], 'distance') or min(P[k].distance(P[x]) for x in h[0]) < .001)), None)
+        if g is None: g = [set(), nm, y, set(), 0]; G.append(g)
+        g[0] |= {k, *kids.get(rep(k), [])}; g[3] |= tn.get(k, set()); g[4] += hn(H); at[(rep(k), y)] = g
     out, seen = [], set()
-    for ks, nm, y in G:
+    for ks, nm, y, *_ in G:
         ks = {k for k in ks if k not in seen and (not res.get(k) or abs(year(res[k]) - y) <= 3)}
         hh = {k: sum(int(num(b.get('hhldCnt'))) for b in res[k]) for k in ks if res.get(k)}
         lease = {k for k, h in hh.items() if k in own and rep(k) == k and (own[k].get('pub') or own[k].get('ol', h) < h * .3 or own[k].get('ot') == '법인')}
@@ -62,6 +64,29 @@ def merge(B, P, O={}):
         seen |= ks
         out.append((sorted(ks), nm, y, sum(int(num(b.get('hhldCnt'))) for b in H), sum(num(b.get('vlRatEstmTotArea')) or num(b.get('totArea')) * .85 for b in L), max(num(b.get('vlRat')) for b in H)))
     return out
+
+
+def split(H, T):
+    """한 지번에 다른 단지가 같이 있으면(사당동 105 우성·극동·신동아, 돈암동 609-1 한진·한신) 건물 이름별로 나눔 → [(이름, 세대 비율, 연면적 비율, 거래)]. 땅은 연면적 비율로 나눈다고 봄"""
+    G = defaultdict(lambda: [0, 0.0])
+    for b in H:
+        q = re.sub(r'\d+동?$', '', HAN(b.get('bldNm'))); G[q][0] += int(num(b.get('hhldCnt'))); G[q][1] += num(b.get('vlRatEstmTotArea')) or num(b.get('totArea')) * .85
+    out = []
+    for q, (n, a) in G.items():
+        w = [t for t in T if q and (q in HAN(t['n']) or re.sub(r'\d+$', '', HAN(t['n'])) in q or (len(q) > 3 and q[-2:] in t['n']))]
+        if n < 100 or not w: return []
+        out.append((q, n, a, w))
+    ids = [{t['n'] for t in w} for *_, w in out]
+    if len(out) < 2 or any(a & b for i, a in enumerate(ids) for b in ids[:i]): return []  # 거래와 이름이 일대일로 안 이어지면 그대로 한 단지
+    N, F = sum(o[1] for o in out), sum(o[2] for o in out)
+    return [(q, n / N, a / F, w) for q, n, a, w in out]
+
+
+def eased(zn, f0, st):
+    """용적률이 완화되는 경우 → (용적률, 임대 비율, 까닭) 또는 None. 2030 정비기본계획(2024-09): 과밀단지는 지금 용적률까지 공공기여 없이 인정하고 법적상한 1.2배까지, 역에서 350m 안은 준주거 종상향 검토. 늘어난 몫의 절반은 임대로 봄"""
+    if '제3종' in zn and st <= 350: return 400, .19, '역세권이라 준주거(400%로 계산)로 올리면'
+    if '제3종' in zn and f0 > 230: return 360, max(.05, (360 - max(f0, 250)) / 720), '과밀단지 완화로 360%까지 받으면'
+    if '제2종' in zn and f0 > 220: return 300, max(.05, (300 - f0) / 600), '과밀단지 완화로 300%까지 받으면'
 
 
 def run(al, newval):
@@ -84,6 +109,7 @@ def run(al, newval):
     for v in allc:  # 정보몽땅에 재건축 등 사업장이 있으면 지도에 구역이 없어도 뺌 (조합설립인가 난 곳을 '정비구역 아님'으로 보여주면 현금청산 위험을 놓침)
         if v['k'] != '리모델링' and not re.search('취소|해산|청산|해제', v['s'] or ''):
             nm = re.sub(r'\s|\(가칭\)', '', v['n']); listed[v['gu']] |= {re.sub(r'\s', '', v['a'] or '')} | {HAN(w) for w in re.findall(r'^(.+?)(?:아파트|주택재건축|재건축|소규모)', nm)}
+    q = RAW / 'stations.json'; ST = json.loads(q.read_text(encoding='utf-8')) if q.exists() else []
     Y, out, skip, got = date.today().year, [], defaultdict(int), set()
     lost = []
     from .redev import Locator
@@ -95,18 +121,24 @@ def run(al, newval):
         B = defaultdict(list)
         for b in rd(sgg, f'{p10}_bldgs.json') or []: B[pnu_of(b)].append(b)
         zs = None
-        for ks, nm, y, n, fa, vr in merge(B, P, rd(sgg, f'{p10}_owners.json') or {}):
+        tn = {k: {t['n'] for t in by[k]} for k in B if k in by}
+        for ks, nm, y, n, fa, vr in merge(B, P, rd(sgg, f'{p10}_owners.json') or {}, tn):
+          T0 = [t for k in ks for t in by.get(k, [])]; H = [b for k in ks for b in B.get(k, []) if int(num(b.get('hhldCnt'))) >= 10 and num(b.get('grndFlrCnt')) >= 5]
+          n0, fa0 = n, fa; S = split(H, T0) if n >= 200 else []
+          for si, (nm, a, fr, T) in enumerate(S or [(nm, 1, 1, T0)]):
+            n, fa = round(n0 * a), fa0 * fr
             if n < 100 or not 1960 < y <= Y - RM_AGE: continue
-            g = unary_union([P[k].buffer(0) for k in ks]); c = g.representative_point(); mx, my = m_per_deg(c.y); ba = g.area * mx * my
+            g = unary_union([P[k].buffer(0) for k in ks]); c = g.representative_point(); mx, my = m_per_deg(c.y); ba = g.area * mx * my * fr
+            if S: c = Point(c.x + (si - (len(S) - 1) / 2) * .0009, c.y)  # 한 지번이라 자리를 모름: 점만 벌려 놓음
             hit = [big[i][1] for i in zt.query(c, predicate='intersects')]
             gu, dong = gun.get(p10, ('', '')); base = re.sub(r'\d*가?동$', '', dong); jib = {f'{dong}{int(k[11:15])}' + (f'-{int(k[15:19])}' if int(k[15:19]) else '') for k in ks}
-            names = {HAN(t['n']) for k in ks for t in by.get(k, [])} | {nm}; names = {x for x in names if len(x) >= 4 and not x.startswith('주공')} | {base + x for x in names}
-            T = [t for k in ks for t in by.get(k, [])]; raw = {re.sub(r'\s', '', t['n']) for t in T} | {HAN(t['n']) for t in T} | {nm}
+            names = {HAN(t['n']) for t in T} | {nm}; names |= {re.sub(r'(?<=\D)\d*(차)?(\d+동).*$|맨션$', '', x) for x in names} | {HAN(re.sub(r'\d+동.*$', '', re.sub(r'\(.*', '', t['n']))) for t in T}; names = {x for x in names if len(x) >= 4 and not x.startswith('주공')} | {base + x for x in names}
+            raw = {re.sub(r'\s', '', t['n']) for t in T} | {HAN(t['n']) for t in T} | {nm}
             st = next((s for s in seed if s['gu'] == gu and s.get('dong', dong) == dong and any(re.search(s['m'], x) for x in raw)), None)
             cl = next((v for v in CL if v['gu'] == gu and re.sub(r'\s', '', v['a']) in jib), None)
             if st or cl: got.add(id(st or cl))
             elif n < MIN_HH or y > Y - AGE: continue  # 추진이 확인된 곳은 작거나 덜 오래됐어도 넣음
-            if hit or (names | jib) & listed[gu]: skip['정비구역 안'] += 1; lost.append((nm, '구역 안')) if st or cl else 0; continue
+            if hit or (dong == '압구정동' and y < 1990) or (names | jib) & listed[gu]: skip['정비구역 안'] += 1; lost.append((nm, '구역 안')) if st or cl else 0; continue
             f0 = fa / ba * 100
             if vr > 60 and not .75 < f0 / vr < 1.3: f0 = vr; ba = fa / vr * 100  # 대장에 적힌 용적률이 있으면 그쪽 (딸린 필지가 빠진 단지)
             fl = statistics.median([num(b.get('grndFlrCnt')) for k in ks for b in B.get(k, []) if int(num(b.get('hhldCnt'))) >= 10])
@@ -123,6 +155,7 @@ def run(al, newval):
             v59, v84 = nv[59], nv[84]; cap = gu in CAPPED; k = CAP_K if cap else 1
             name = statistics.mode([t['n'] for t in T]); price = ppm * e; u = 84 if e >= 66 else 59; val = v84 if u == 84 else v59
             o = dict(n=name, gu=gu, d=dong, x=round(c.x, 6), y=round(c.y, 6), by=y, hh=n, ba=round(ba), f0=round(f0), zn=zn, la=round(ba / n, 1), e=round(e, 1), pr=round(price / 100) * 100, v59=v59, v84=v84, u=u)
+            if len(nn := sorted({t['n'] for t in T})) > 1: o['m2'] = nn[:6]  # 한 지번이라 합쳐서 계산한 단지들
             if val / u > 2 * ppm: o['w'] = 1  # 주변 새 아파트가 유난히 비싼 곳(성수 등): 이 단지에 그대로 통할지 불확실
             # 재건축
             raw = feas(ba, far, f0, n, max(pu, 1), round(pu * RENT), v59, v84, ppm, k)[0] if pu > n * 1.02 else -999
@@ -130,6 +163,12 @@ def run(al, newval):
             sale = min(val * .71 * (1.1 if u == 84 else 1), CEIL * (112 if u == 84 else 79) if cap else 9e9)
             sh = sale - price * r / 100
             o['rb'] = dict(r=round(r), raw=round(raw), far=far, pu=pu, sh=round(sh / 100) * 100, g=round((val - price - sh) / 100) * 100, left=max(0, y + RB_AGE - Y)) if raw > -999 else dict(r=None, far=far, pu=pu, left=max(0, y + RB_AGE - Y))
+            sd = min((math.hypot((t['x'] - c.x) * mx, (t['y'] - c.y) * my) for t in ST), default=9e9); up = eased(zn, f0, sd)
+            if up and up[0] > far:
+                p2 = round(ba * up[0] / 100 / UNIT_M2 * (.9 if up[0] == 400 else 1)); b2 = ba * (.9 if up[0] == 400 else 1)  # 종상향은 땅 10% 공공기여
+                if p2 > n * 1.02:
+                    w2 = feas(b2, up[0], f0 * ba / b2, n, p2, round(p2 * up[1]), v59, v84, ppm, k)[0]; r2 = min(max(w2, 0), CAP_MAX if cap else 100); s2 = sale - price * r2 / 100
+                    o['up'] = dict(far=up[0], t=up[2], r=round(r2), pu=p2, sh=round(s2 / 100) * 100, g=round((val - price - s2) / 100) * 100)
             # 리모델링
             s2, e2, v2, m = remodel(ba, f0, n, e, v84, k)
             o['rm'] = dict(sh=round(s2 / 100) * 100, e=round(e2), v=round(v2 / 100) * 100, g=round((v2 - price - s2) / 100) * 100, m=m)
@@ -137,6 +176,7 @@ def run(al, newval):
             if cl and not st: o['st'] = [f"리모델링 {cl['s'] or '조합'} (정보몽땅)", 'r', '', 'https://cleanup.seoul.go.kr']
             out.append(o)
     (OUT / 'oldapt.json').write_text(json.dumps(dict(asof=str(date.today()), rb=YR_RB, rm=YR_RM, a=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    print(f"  용적률 완화 계산 {sum('up' in o for o in out)}곳, 완화되면 비례율 80% 넘는 곳 {sum('up' in o and o['up']['r'] >= 80 and o['up']['g'] > 0 for o in out)} (지금 기준 {sum((o['rb']['r'] or 0) >= 80 and o['rb']['g'] > 0 for o in out)})")
     R = sorted((o['rb']['r'], o['n']) for o in out if o['rb']['r'] is not None)
     print(f"오래된 아파트 {len(out)}곳 (뺀 까닭 {dict(skip)}) · 재건축 비례율 중위 {R[len(R) // 2][0] if R else None} · 추진 상황 붙은 곳 {sum('st' in o for o in out)}/{len(seed) + len(CL)}", flush=True)
     print('  추진 상황:', [(o['n'], o['st'][0][:22]) for o in out if o.get('st')], flush=True)

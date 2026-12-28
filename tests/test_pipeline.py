@@ -1004,3 +1004,14 @@ def test_oldapt_merge_drops_rental_lot():
     O = {'_v': 1, 'A': dict(ol=100, ot='개인', jm='대'), 'B': dict(ol=0, pub=1, ot='국공유', jm='대'), 'C': dict(ol=0, dp='A', ot='개인', jm='대')}
     (ks, _, y, n, fa, _), = merge({'A': [b('가나', 100)], 'B': [b('가나', 80)]}, P, O)
     assert ks == ['A', 'C'] and n == 100 and fa == 10000 and y == 2000  # 임대동 땅은 빼고, 대표 지번이 같은 딸린 땅은 넣음
+
+
+def test_oldapt_split_and_eased():
+    from pipeline.oldapt import split, eased, merge
+    b = lambda n, h: dict(bldNm=n, useAprDay='19930101', hhldCnt=h, grndFlrCnt=15, mainPurpsCdNm='공동주택', vlRatEstmTotArea=h * 100, totArea=0, vlRat=0)
+    S = split([b('사당우성아파트', 300), b('극동아파트', 100)], [dict(n='사당우성2'), dict(n='극동(105)')])
+    assert [(x[0], x[1], [t['n'] for t in x[3]]) for x in S] == [('사당우성', .75, ['사당우성2']), ('극동', .25, ['극동(105)'])]
+    assert split([b('우성', 300)], [dict(n='우성')]) == []
+    assert eased('제3종일반주거지역', 268, 900)[0] == 360 and eased('제3종일반주거지역', 200, 300)[0] == 400 and eased('제3종일반주거지역', 200, 900) is None
+    P = dict.fromkeys('AB', 1)  # 이름이 같아도 거래 단지명이 다르면 다른 단지
+    assert len(merge({'A': [b('상계주공', 900)], 'B': [b('상계주공', 900)]}, P, {}, {'A': {'상계주공1'}, 'B': {'상계주공2'}})) == 2
