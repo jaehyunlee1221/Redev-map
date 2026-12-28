@@ -1,25 +1,23 @@
-import requests,re,os,urllib.parse as U
+import requests,re,urllib.parse as U,urllib.robotparser as RP
 from concurrent.futures import ThreadPoolExecutor
-G='jongno yongsan sd gwangjin ddm jungnang seongbuk sb gangbuk dobong nowon ep sdm mapo yangcheon gangseo guro geumcheon ydp dongjak gwanak seocho gangnam songpa gangdong'.split()
-H={'User-Agent':'Mozilla/5.0 (Redev-map personal research; weekly)'}
-D=[f'eminwon.{g}.go.kr' for g in G]+['eminwon.junggu.seoul.kr','eminwon.junggu.seoul.go.kr']
+G='ddm jungnang sb gangbuk ep sdm mapo yangcheon guro ydp dongjak gwanak seocho gangdong'.split()
+H={'User-Agent':'Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'}
+P='/emwp/gov/mogaha/ntis/web/ofr/action/OfrAction.do'
 def one(h):
-    o=[h]
-    for s in ('https','http'):
-        try:
-            r=requests.get(f'{s}://{h}/robots.txt',headers=H,timeout=15,verify=True);o.append(('robots',s,r.status_code,re.sub(r'\s+',' ',r.text)[:120] if 'text/plain' in r.headers.get('content-type','') else r.headers.get('content-type')))
-            q='method=selectListOfrNotAncmt&methodnm=selectListOfrNotAncmtHomepage&homepage_pbs_yn=Y&subCheck=Y&ofr_pageSize=50&not_ancmt_se_code=01,02,03,04,05,06&title=&initValue=N&countYn=Y&list_gubun=A&Key=B_Subject&temp='+U.quote('리모델링'.encode('euc-kr'))+'&not_ancmt_sj='+U.quote('리모델링'.encode('euc-kr'))
-            if 'Disallow: /' in r.text and 'Allow' not in r.text and r.status_code==200 and re.search(r'Disallow:\s*/\s*($|\n)',r.text): o.append('ROBOTS차단');break
-            r=requests.get(f'{s}://{h}/emwp/gov/mogaha/ntis/web/ofr/action/OfrAction.do?'+q,headers=H,timeout=25)
-            r.encoding=r.apparent_encoding if 'charset' not in r.headers.get('content-type','') else r.encoding
-            t=re.sub(r'<script.*?</script>|<style.*?</style>','',r.text,flags=re.S);t=re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',t))
-            o.append((s,r.status_code,len(r.text),'리모델링' in t,[t[max(0,m.start()-60):m.end()+50] for m in re.finditer('리모델링',t)][:4] or t[:200]));break
-        except Exception as e:o.append((s,type(e).__name__,str(e)[:90]))
-    return o
-with ThreadPoolExecutor(8) as ex:
-    for o in ex.map(one,D):print(*o,flush=True)
-k=os.environ.get('K','')
-for op in ('getHpBasisOulnInfo','getHpDongOulnInfo'):
+    o=[h];s='http' if 'dongjak' in h else 'https'
     try:
-        r=requests.get(f'https://apis.data.go.kr/1613000/HsPmsHubService/{op}',params=dict(serviceKey=k,sigunguCd='11440',bjdongCd='12400',numOfRows=5,_type='json'),timeout=30);print(op,r.status_code,r.text[:700].replace(k,'*') if k else r.text[:500])
-    except Exception as e:print(op,type(e).__name__)
+        r=requests.get(f'{s}://{h}/robots.txt',headers=H,timeout=15)
+        if r.status_code==200 and 'user-agent' in r.text.lower():
+            rp=RP.RobotFileParser();rp.parse(r.text.splitlines())
+            if not rp.can_fetch('*',P):return o+['robots 금지']
+        kw=U.quote('리모델링'.encode('euc-kr'))
+        for tag,x in (('검색',f'&Key=B_Subject&temp={kw}&not_ancmt_sj={kw}&initValue=N'),('전체','&initValue=Y')):
+            u=f'{s}://{h}{P}?jndinm=OfrNotAncmtEJB&context=NTIS&method=selectListOfrNotAncmt&methodnm=selectListOfrNotAncmtHomepage&homepage_pbs_yn=Y&subCheck=Y&ofr_pageSize=30&not_ancmt_se_code=01,02,03,04,05,06,07&title=&cha_dep_code_nm=&countYn=Y&list_gubun=A'+x
+            r=requests.get(u,headers=H,timeout=30);b=r.content
+            t=max((b.decode(e,'ignore') for e in('utf-8','euc-kr')),key=lambda z:len(re.findall('공고|고시',z)))
+            t=re.sub(r'<script.*?</script>|<style.*?</style>','',t,flags=re.S);t=re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',t))
+            o.append((tag,r.status_code,len(b),[t[max(0,m.start()-50):m.end()+60] for m in re.finditer('리모델링',t)][:5],t[150:420]))
+    except Exception as e:o.append((type(e).__name__,str(e)[:90]))
+    return o
+with ThreadPoolExecutor(7) as ex:
+    for o in ex.map(one,[f'eminwon.{g}.go.kr' for g in G]+['eminwon.junggu.seoul.kr']):print(*o,flush=True)
