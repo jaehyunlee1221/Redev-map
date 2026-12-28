@@ -991,7 +991,7 @@ def test_history():
 
 def test_oldapt_remodel():
     from pipeline.oldapt import remodel, HAN
-    s, e, v, m = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058)  # 더샵둔촌포레: 분담금 약 2.6억, 전용 93~95㎡, 74세대 증가
+    s, e, v, m = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058, f1=243, n1=572)  # 더샵둔촌포레: 분담금 약 2.6억, 전용 93~95㎡, 74세대 증가
     assert 22000 < s < 33000 and 90 < e < 100 and 70 <= m <= 80
     assert remodel(10000, 350, 400, 80, 200000)[3] <= 400 * .15  # 세대 증가는 법 상한 15%
     assert HAN('목동우성2차 아파트') == '목동우성2'
@@ -1015,3 +1015,11 @@ def test_oldapt_split_and_eased():
     assert eased('제3종일반주거지역', 268, 900)[0] == 360 and eased('제3종일반주거지역', 200, 300)[0] == 400 and eased('제3종일반주거지역', 200, 900) is None
     P = dict.fromkeys('AB', 1)  # 이름이 같아도 거래 단지명이 다르면 다른 단지
     assert len(merge({'A': [b('상계주공', 900)], 'B': [b('상계주공', 900)]}, P, {}, {'A': {'상계주공1'}, 'B': {'상계주공2'}})) == 2
+
+
+def test_unit_and_known_plan():
+    from pipeline.rebuild import unit
+    from pipeline.oldapt import remodel
+    assert unit(20) == 80 and 99 < unit(45) < 115 and unit(300) == 149
+    s, e, v, m = remodel(22900, 225, 656, 63, 247800, f1=350.23, n1=751)  # 자양우성1차 계획
+    assert m == 95 and 20000 < s < 30000

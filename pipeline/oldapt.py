@@ -12,20 +12,21 @@ from shapely.ops import unary_union
 from shapely import STRtree
 from .common import OUT, RAW, SEED, rd
 from .metrics import num, pnu_of
-from .rebuild import FAR, RENT, UNIT_M2, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
+from .rebuild import FAR, RENT, unit, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
 
 AGE, MIN_HH, RM_AGE, RB_AGE = 25, 150, 15, 30
 RM_K, EL = .87, .65          # 리모델링 단지 값 ÷ 새 아파트 (아래 check에서 확인), 평형 탄력성 (잠실더샵루벤 84→107㎡: 21.2→24.6억)
 RM_UNDER, RM_ETC, NET = 1.35, 1.2, .72  # 지하·기타 비용 배율: 새로 짓는 것보다 작음 (더샵둔촌포레 총사업비 약 2,370억에 맞춤)
 YR_RB, YR_RM = 18, 10        # 아직 시작 안 한 단지의 완공까지 햇수 (재건축: 안전진단·구역지정부터, 리모델링: 조합설립부터)
-GROW = ((250, 1.40, .15), (300, 1.35, .14), (9999, 1.30, .09))  # 지금 용적률 → (연면적 배율, 늘리는 세대 비율: 목동한신청구 +15%, 목동우성2차 +14%, 이촌강촌 +11%, 청담건영·목동우성 +9%)
+GROW = ((250, 1.50, .15), (300, 1.50, .14), (9999, 1.40, .09))  # 지금 용적률 → (연면적 배율, 늘리는 세대 비율). 배율: 자양우성1차 225→350%(1.56), 문래현대5차 291→456%(1.57), 더샵둔촌포레 174→243%(1.40). 세대: 목동한신청구 +15%, 목동우성2차 +14%, 이촌강촌 +11%, 청담건영·목동우성 +9%
 HAN = lambda s: re.sub(r'단지$|차$', '', re.sub(r'\(.*?\)|아파트|\s|제(?=\d)', '', s or ''))
 
 
-def remodel(ba, f0, n, e, v84, k=1, cost=None):
+def remodel(ba, f0, n, e, v84, k=1, cost=None, f1=None, n1=None):
     """→ (세대당 분담금, 끝난 뒤 전용㎡, 끝난 뒤 값, 늘어난 세대) 만원. e = 지금 평균 전용㎡"""
     g, add = next((g, a) for f, g, a in GROW if f0 < f)
-    area, m = ba * f0 / 100 * g, round(n * add)                      # 끝난 뒤 용적률 연면적, 일반분양
+    if f1: g = f1 / f0           # 계획이 알려진 단지는 그 용적률·세대수로
+    area, m = ba * f0 / 100 * g, (n1 - n if n1 else round(n * add))                      # 끝난 뒤 용적률 연면적, 일반분양
     e2 = min((area - m * 112) * NET / n, e * (1.4 if e < 85 else 1.3))  # 법 상한: 전용 85㎡ 미만 40%, 이상 30%
     ppm = v84 / 112
     sale = m * 112 * min(ppm * GEN * k, CEIL if k < 1 else 9e9)
@@ -64,6 +65,10 @@ def merge(B, P, O={}, tn={}):
         seen |= ks
         out.append((sorted(ks), nm, y, sum(int(num(b.get('hhldCnt'))) for b in H), sum(num(b.get('vlRatEstmTotArea')) or num(b.get('totArea')) * .85 for b in L), max(num(b.get('vlRat')) for b in H)))
     return out
+
+
+ZONED = ('UDT100', 'UDT000', 'UDT999', 'UDR100', 'UDR999', 'UQP110')  # 필지별 토지이용계획의 정비구역·재개발구역·아파트지구
+LUN = dict(UDT100='정비구역', UDT000='정비구역', UDT999='정비구역', UDR100='재개발구역', UDR999='재개발구역', UQP110='아파트지구', UQP130='리모델링지구', UQQ900='개발행위허가제한지역', UDK200='소규모주택정비 관리지역')
 
 
 def split(H, T):
@@ -111,7 +116,7 @@ def run(al, newval):
             nm = re.sub(r'\s|\(가칭\)', '', v['n']); listed[v['gu']] |= {re.sub(r'\s', '', v['a'] or '')} | {HAN(w) for w in re.findall(r'^(.+?)(?:아파트|주택재건축|재건축|소규모)', nm)}
     q = RAW / 'stations.json'; ST = json.loads(q.read_text(encoding='utf-8')) if q.exists() else []
     Y, out, skip, got = date.today().year, [], defaultdict(int), set()
-    lost = []
+    lost, seen = [], []
     from .redev import Locator
     gun = {p10: g for g, p10 in Locator().dong.items()}
     for sgg, p10 in dongs():
@@ -120,9 +125,10 @@ def run(al, newval):
         P = {f['properties'].get('pnu'): shape(f['geometry']) for f in (ps.values() if isinstance(ps, dict) else ps)}
         B = defaultdict(list)
         for b in rd(sgg, f'{p10}_bldgs.json') or []: B[pnu_of(b)].append(b)
-        zs = None
+        OW = rd(sgg, f'{p10}_owners.json') or {}
+        zs, LU = None, rd(sgg, f'{p10}_landuse.json') or {}
         tn = {k: {t['n'] for t in by[k]} for k in B if k in by}
-        for ks, nm, y, n, fa, vr in merge(B, P, rd(sgg, f'{p10}_owners.json') or {}, tn):
+        for ks, nm, y, n, fa, vr in merge(B, P, OW, tn):
           T0 = [t for k in ks for t in by.get(k, [])]; H = [b for k in ks for b in B.get(k, []) if int(num(b.get('hhldCnt'))) >= 10 and num(b.get('grndFlrCnt')) >= 5]
           n0, fa0 = n, fa; S = split(H, T0) if n >= 200 else []
           for si, (nm, a, fr, T) in enumerate(S or [(nm, 1, 1, T0)]):
@@ -138,6 +144,8 @@ def run(al, newval):
             cl = next((v for v in CL if v['gu'] == gu and re.sub(r'\s', '', v['a']) in jib), None)
             if st or cl: got.add(id(st or cl))
             elif n < MIN_HH or y > Y - AGE: continue  # 추진이 확인된 곳은 작거나 덜 오래됐어도 넣음
+            out_ = bool(hit or (dong == '압구정동' and y < 1990) or (names | jib) & listed[gu])
+            if y < 1990 and any(c in ZONED and j == '1' for q in ks for c, j in LU.get(q, [])): seen.append((gu, nm, y, n, out_))
             if hit or (dong == '압구정동' and y < 1990) or (names | jib) & listed[gu]: skip['정비구역 안'] += 1; lost.append((nm, '구역 안')) if st or cl else 0; continue
             f0 = fa / ba * 100
             if vr > 60 and not .75 < f0 / vr < 1.3: f0 = vr; ba = fa / vr * 100  # 대장에 적힌 용적률이 있으면 그쪽 (딸린 필지가 빠진 단지)
@@ -150,7 +158,7 @@ def run(al, newval):
             if zs is None: zs = [(shape(z['geometry']).buffer(0), z['properties']['uname']) for z in rd(sgg, f'{p10}_zones.json') or [] if z['properties'].get('uname')]
             zn = max(((z.intersection(g).area, u) for z, u in zs if z.intersects(g)), default=(0, ''))[1]
             far = min(next((f for k, f in FAR if k in zn), 300), 400)
-            pu = max(round(ba * far / 100 / UNIT_M2), 1); nv = newval(c.x, c.y, max(pu, n), sgg)
+            pu = max(round(ba * far / 100 / unit(ba / n)), 1); nv = newval(c.x, c.y, max(pu, n), sgg)
             if not nv: skip['새 아파트 시세 없음'] += 1; continue
             v59, v84 = nv[59], nv[84]; cap = gu in CAPPED; k = CAP_K if cap else 1
             name = statistics.mode([t['n'] for t in T]); price = ppm * e; u = 84 if e >= 66 else 59; val = v84 if u == 84 else v59
@@ -165,13 +173,18 @@ def run(al, newval):
             o['rb'] = dict(r=round(r), raw=round(raw), far=far, pu=pu, sh=round(sh / 100) * 100, g=round((val - price - sh) / 100) * 100, left=max(0, y + RB_AGE - Y)) if raw > -999 else dict(r=None, far=far, pu=pu, left=max(0, y + RB_AGE - Y))
             sd = min((math.hypot((t['x'] - c.x) * mx, (t['y'] - c.y) * my) for t in ST), default=9e9); up = eased(zn, f0, sd)
             if up and up[0] > far:
-                p2 = round(ba * up[0] / 100 / UNIT_M2 * (.9 if up[0] == 400 else 1)); b2 = ba * (.9 if up[0] == 400 else 1)  # 종상향은 땅 10% 공공기여
+                p2 = round(ba * up[0] / 100 / unit(ba / n) * (.9 if up[0] == 400 else 1)); b2 = ba * (.9 if up[0] == 400 else 1)  # 종상향은 땅 10% 공공기여
                 if p2 > n * 1.02:
                     w2 = feas(b2, up[0], f0 * ba / b2, n, p2, round(p2 * up[1]), v59, v84, ppm, k)[0]; r2 = min(max(w2, 0), CAP_MAX if cap else 100); s2 = sale - price * r2 / 100
                     o['up'] = dict(far=up[0], t=up[2], r=round(r2), pu=p2, sh=round(s2 / 100) * 100, g=round((val - price - s2) / 100) * 100)
             # 리모델링
-            s2, e2, v2, m = remodel(ba, f0, n, e, v84, k)
+            s2, e2, v2, m = remodel(ba, f0, n, e, v84, k, f1=(st or {}).get('f1'), n1=(st or {}).get('n1'))
             o['rm'] = dict(sh=round(s2 / 100) * 100, e=round(e2), v=round(v2 / 100) * 100, g=round((v2 - price - s2) / 100) * 100, m=m)
+            pb = sum(P[q].area for q in ks if isinstance(OW.get(q), dict) and OW[q].get('pub')) / max(sum(P[q].area for q in ks), 1e-12)
+            if pb > .5: o['pb'] = 1  # 땅 주인이 국가·시·구: 건물만 가진 단지(이촌 시범·중산)이거나 토지대장이 정리 안 된 곳
+            if (st or {}).get('f1'): o['rm']['f1'] = st['f1']
+            fl = sorted({LUN[c] for q in ks for c, j in LU.get(q, []) if c in LUN and j == '1'})
+            if fl: o['lu'] = fl
             if st: o['st'] = [st['s'], st['k'], st['d'], st['u']]
             if cl and not st: o['st'] = [f"리모델링 {cl['s'] or '조합'} (정보몽땅)", 'r', '', 'https://cleanup.seoul.go.kr']
             out.append(o)
@@ -179,6 +192,7 @@ def run(al, newval):
     print(f"  용적률 완화 계산 {sum('up' in o for o in out)}곳, 완화되면 비례율 80% 넘는 곳 {sum('up' in o and o['up']['r'] >= 80 and o['up']['g'] > 0 for o in out)} (지금 기준 {sum((o['rb']['r'] or 0) >= 80 and o['rb']['g'] > 0 for o in out)})")
     R = sorted((o['rb']['r'], o['n']) for o in out if o['rb']['r'] is not None)
     print(f"오래된 아파트 {len(out)}곳 (뺀 까닭 {dict(skip)}) · 재건축 비례율 중위 {R[len(R) // 2][0] if R else None} · 추진 상황 붙은 곳 {sum('st' in o for o in out)}/{len(seed) + len(CL)}", flush=True)
+    print(f"  토지이용계획으로 확인: 정비구역·아파트지구 필지의 1990년 전 단지 {len(seen)}곳 중 {sum(s[4] for s in seen)}곳을 이미 걸러냈고, 못 거른 곳 {[s[:4] for s in seen if not s[4]]}", flush=True)
     print('  추진 상황:', [(o['n'], o['st'][0][:22]) for o in out if o.get('st')], flush=True)
     print('  목록에 못 붙인 곳:', [(s['gu'], s['m']) for s in seed if id(s) not in got] + [(v['gu'], v['n'], v['a']) for v in CL if id(v) not in got], '· 추진 중인데 계산에서 빠진 곳:', lost, flush=True)
     return out
@@ -191,7 +205,7 @@ def check(al, newval):
             if nm in c['n'].replace(' ', ''):
                 v = newval(c['x'], c['y'], c['hh'] or 300, c['sgg'], c)
                 print('  리모델링 완공:', c['n'], c['by'], c['hh'], {b: x[2] for b, x in c['last'].items()}, '새 아파트 추정', v, flush=True)
-    s = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058)
+    s = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058, f1=243, n1=572)
     print(f'  더샵둔촌포레 식 확인: 분담금 {s[0] / 1e4:.1f}억 (실제 약 2.6억) · 전용 {s[1]:.0f}㎡ (실제 84→93~95) · 늘린 세대 {s[3]} (실제 74)', flush=True)
     s = remodel(6000, 397, 240, 80, 364700, k=CAP_K, cost=1137 / 3.3058)
     print(f'  청담건영 식 확인: 분담금 {s[0] / 1e4:.1f}억 (보도 평균 약 5.7억) · 늘린 세대 {s[3]} (실제 22)', flush=True)
