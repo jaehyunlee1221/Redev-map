@@ -17,6 +17,7 @@ from .rebuild import FAR, RENT, unit, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, d
 AGE, MIN_HH, RM_AGE, RB_AGE = 25, 150, 15, 30
 RM_K, EL = .87, .65          # 리모델링 단지 값 ÷ 새 아파트 (아래 check에서 확인), 평형 탄력성 (잠실더샵루벤 84→107㎡: 21.2→24.6억)
 RM_UNDER, RM_ETC, NET = 1.35, 1.2, .72  # 지하·기타 비용 배율: 새로 짓는 것보다 작음 (더샵둔촌포레 총사업비 약 2,370억에 맞춤)
+RM_CAP = .5                  # 일반분양 수입은 사업비의 절반까지만: 더샵둔촌포레 45%, 이촌현대(이촌르엘) 약 51%
 YR_RB, YR_RM = 18, 10        # 아직 시작 안 한 단지의 완공까지 햇수 (재건축: 안전진단·구역지정부터, 리모델링: 조합설립부터)
 GROW = ((250, 1.50, .15), (300, 1.50, .14), (9999, 1.40, .09))  # 지금 용적률 → (연면적 배율, 늘리는 세대 비율). 배율: 자양우성1차 225→350%(1.56), 문래현대5차 291→456%(1.57), 더샵둔촌포레 174→243%(1.40). 세대: 목동한신청구 +15%, 목동우성2차 +14%, 이촌강촌 +11%, 청담건영·목동우성 +9%
 HAN = lambda s: re.sub(r'단지$|차$', '', re.sub(r'\(.*?\)|아파트|\s|제(?=\d)', '', s or ''))
@@ -27,10 +28,12 @@ def remodel(ba, f0, n, e, v84, k=1, cost=None, f1=None, n1=None):
     g, add = next((g, a) for f, g, a in GROW if f0 < f)
     if f1: g = f1 / f0           # 계획이 알려진 단지는 그 용적률·세대수로
     area, m = ba * f0 / 100 * g, (n1 - n if n1 else round(n * add))                      # 끝난 뒤 용적률 연면적, 일반분양
-    e2 = min((area - m * 112) * NET / n, e * (1.4 if e < 85 else 1.3))  # 법 상한: 전용 85㎡ 미만 40%, 이상 30%
+    w = 112 / 84 * min(84, max(e, 45))   # 일반분양 한 채의 공급면적: 지금 집 크기만 하게 (소형 단지에 84㎡를 넣으면 수입이 부풂)
+    e2 = min((area - m * w) * NET / n, e * (1.4 if e < 85 else 1.3))  # 법 상한: 전용 85㎡ 미만 40%, 이상 30%
     ppm = v84 / 112
-    sale = m * 112 * min(ppm * GEN * k, CEIL if k < 1 else 9e9)
-    share = (area * RM_UNDER * (cost or COST) * RM_ETC - sale) / n
+    total = area * RM_UNDER * (cost or COST) * RM_ETC
+    sale = min(m * w * min(ppm * GEN * k, CEIL if k < 1 else 9e9), total * RM_CAP)
+    share = (total - sale) / n
     return share, e2, v84 * RM_K * (e2 / 84) ** EL, m
 
 

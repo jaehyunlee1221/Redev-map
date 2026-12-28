@@ -1022,4 +1022,12 @@ def test_unit_and_known_plan():
     from pipeline.oldapt import remodel
     assert unit(20) == 80 and 99 < unit(45) < 115 and unit(300) == 149
     s, e, v, m = remodel(22900, 225, 656, 63, 247800, f1=350.23, n1=751)  # 자양우성1차 계획
-    assert m == 95 and 20000 < s < 30000
+    assert m == 95 and 28000 < s < 38000
+
+
+def test_remodel_share_never_tiny():
+    from pipeline.oldapt import remodel
+    for f0 in (140, 192, 240, 290, 380):  # 소형·비싼 동네라도 분담금이 1억 밑으로 내려가면 안 됨 (수서 42㎡, 성수동 새 아파트 40억)
+        for e, v in ((42, 340000), (58, 390000), (65, 420000), (84, 200000)):
+            n = 1000; ba = n * e / .8 / f0 * 100
+            assert remodel(ba, f0, n, e, v)[0] > 10000, (f0, e, v)
