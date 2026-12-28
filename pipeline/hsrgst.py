@@ -66,16 +66,20 @@ def advance(feats, D=None):
     """사업시행인가(주택법상 사업계획승인으로 봄)가 인허가대장에 있는데 구역 단계가 그 전이면 사업시행으로 올림. 지번이 같거나 세대수가 같고(±3%), 이름도 맞아야 함.
     단계가 뒤처지면 '사업시행인가 기록 없음 → 3년 지연 예외로 승계 가능'이라고 잘못 안내하게 됨"""
     W = [r for r in (rebuild([x]) for L in (load() if D is None else D).values() for x in L) if r and r[7] >= '2020']
-    up = []
+    up, hg = [], 0
     for q in (f['properties'] for f in feats):
-        if not 1 <= q.get('si', -1) <= 3 or q.get('c') in ('모아타운', '도심복합'): continue
+        if q.get('si', -1) > 6 or q.get('c') in ('모아타운', '도심복합'): continue
         jib = {(d, int(a), int(b or 0)) for d, a, b in re.findall(r'([가-힣]+\d*가?(?:동|가))\s*(\d+)(?:-(\d+))?', q.get('a') or '')}; nq = nz(q['n']); hh = q.get('bh') or q.get('pu') or 0
         kind = lambda s: '소' if re.search('소규모|가로', s) else '재건축' if '재건축' in s else '재개발'
+        M = []
         for r in sorted(W, key=lambda r: r[7]):
             if r[0] != q.get('gu') or kind(r[4]) != kind(f"{q.get('c') or ''}{q.get('t') or ''}{q['n']}"): continue
             nr = nz(r[4]); same = len(min(nq, nr, key=len)) >= 2 and (nq in nr or nr in nq); at = tuple(r[1:4]) in jib; eq = hh and abs(r[6] / hh - 1) <= .03
-            if not (at and (same or eq) or same and eq) or r[7] <= str(q.get('jo') or ''): continue
-            up.append((q['gu'], q['n'], q['s'], r[7], r[6])); q.update(s='사업시행', si=4, sa=r[7], hp=1); break
+            if (at and (same or eq) or same and eq) and r[7] > str(q.get('jo') or ''): M.append(r)
+        if not M: continue
+        if hh and abs(M[-1][6] / hh - 1) <= .05: q['hg'] = M[-1][5]; hg += 1  # 승인된 총연면적 → 공사비 계산(rebuild)
+        if 1 <= q.get('si', -1) <= 3: up.append((q['gu'], q['n'], q['s'], M[0][7], M[0][6])); q.update(s='사업시행', si=4, sa=M[0][7], hp=1)
+    print(f'주택인허가: 승인된 총연면적을 붙인 구역 {hg}곳', flush=True)
     print(f'주택인허가로 단계 올림 {len(up)}곳: {up}', flush=True)
 
 

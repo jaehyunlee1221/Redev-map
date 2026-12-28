@@ -1076,3 +1076,12 @@ def test_hsrgst():
     advance(F, D); assert (F[0]['properties']['si'], F[0]['properties']['sa']) == (4, '2026-08-31') and F[1]['properties']['si'] == 2
     from pipeline.rules import mark
     mark(F[0]['properties'], '11710'); assert F[0]['properties'].get('bx') and 'bxe' not in F[0]['properties']  # 인가가 났으니 3년 지연 예외 안내가 사라짐
+
+
+def test_real_gfa():
+    from pipeline.oldapt import remodel
+    from pipeline.rebuild import feas, CAP_K
+    a = remodel(6000, 397, 240, 80, 364700, k=CAP_K, cost=1137 / 3.3058, gfa=50000)[0]
+    assert 50000 < a < 63000 and remodel(6000, 397, 240, 80, 364700, k=CAP_K, cost=1137 / 3.3058, gfa=60000)[0] > a  # 청담건영 약 5.7억. 허가 연면적이 크면 분담금도 큼
+    q = (40000, 300, 180, 555, 999, 123, 150000, 200000, 2000)
+    assert feas(*q, under=1.8)[0] < feas(*q)[0]

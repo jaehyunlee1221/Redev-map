@@ -13,26 +13,27 @@ from shapely import STRtree
 from .common import OUT, RAW, SEED, rd
 from . import gosi, hsrgst
 from .metrics import num, pnu_of
-from .rebuild import FAR, RENT, unit, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
+from .rebuild import FAR, RENT, unit, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
 
 AGE, MIN_HH, RM_AGE, RB_AGE = 25, 150, 15, 30
 RM_K, EL = .87, .65          # 리모델링 단지 값 ÷ 새 아파트 (아래 check에서 확인), 평형 탄력성 (잠실더샵루벤 84→107㎡: 21.2→24.6억)
-RM_UNDER, RM_ETC, NET = 1.35, 1.2, .72  # 지하·기타 비용 배율: 새로 짓는 것보다 작음 (더샵둔촌포레 총사업비 약 2,370억에 맞춤)
+RM_COST, RM_UNDER, RM_ETC, NET = 270, 1.6, 1.05, .72  # 총연면적 배율: 인허가대장에 허가 난 리모델링 10곳이 예전 가정(1.35)보다 7~25%(중위 18%) 컸음. 이 값으로 공사비를 내면 2026년 계약 3건(이수신동아4 5,264억·문래현대5차 1,709억·마포한강삼성 2,810억)의 1.06·1.05·0.90배. 기타 비용 1.05: 실제 연면적을 넣고 청담건영 5.7억·이촌현대 3~6억에 맞춤(예전 1.2는 작게 잡은 연면적을 메우던 값)
 RM_CAP = .5                  # 일반분양 수입은 사업비의 절반까지만: 더샵둔촌포레 45%, 이촌현대(이촌르엘) 약 51%
 YR_RB, YR_RM = 18, 10        # 아직 시작 안 한 단지의 완공까지 햇수 (재건축: 안전진단·구역지정부터, 리모델링: 조합설립부터)
 GROW = ((250, 1.50, .15), (300, 1.50, .14), (9999, 1.40, .09))  # 지금 용적률 → (연면적 배율, 늘리는 세대 비율). 배율: 자양우성1차 225→350%(1.56), 문래현대5차 291→456%(1.57), 더샵둔촌포레 174→243%(1.40). 세대: 목동한신청구 +15%, 목동우성2차 +14%, 이촌강촌 +11%, 청담건영·목동우성 +9%
 HAN = lambda s: re.sub(r'단지$|차$', '', re.sub(r'\(.*?\)|아파트|\s|제(?=\d)', '', s or ''))
 
 
-def remodel(ba, f0, n, e, v84, k=1, cost=None, f1=None, n1=None):
+def remodel(ba, f0, n, e, v84, k=1, cost=None, f1=None, n1=None, gfa=None):
     """→ (세대당 분담금, 끝난 뒤 전용㎡, 끝난 뒤 값, 늘어난 세대) 만원. e = 지금 평균 전용㎡"""
     g, add = next((g, a) for f, g, a in GROW if f0 < f)
     if f1: g = f1 / f0           # 계획이 알려진 단지는 그 용적률·세대수로
     area, m = ba * f0 / 100 * g, (n1 - n if n1 else round(n * add))                      # 끝난 뒤 용적률 연면적, 일반분양
+    if gfa: area = max(gfa / RM_UNDER, ba * f0 / 100 * 1.1)  # 허가받은 총연면적
     w = 112 / 84 * min(84, max(e, 45))   # 일반분양 한 채의 공급면적: 지금 집 크기만 하게 (소형 단지에 84㎡를 넣으면 수입이 부풂)
     e2 = min((area - m * w) * NET / n, e * (1.4 if e < 85 else 1.3))  # 법 상한: 전용 85㎡ 미만 40%, 이상 30%
     ppm = v84 / 112
-    total = area * RM_UNDER * (cost or COST) * RM_ETC
+    total = (gfa or area * RM_UNDER) * (cost or RM_COST) * RM_ETC
     sale = min(m * w * min(ppm * GEN * k, CEIL if k < 1 else 9e9), total * RM_CAP)
     share = (total - sale) / n
     return share, e2, v84 * RM_K * (e2 / 84) ** EL, m
@@ -215,7 +216,7 @@ def run(al, newval):
                     w2 = feas(b2, up[0], f0 * ba / b2, n, p2, round(p2 * up[1]), v59, v84, ppm, k)[0]; r2 = min(max(w2, 0), CAP_MAX if cap else 100); s2 = sale - price * r2 / 100
                     o['up'] = dict(far=up[0], t=up[2], r=round(r2), pu=p2, sh=round(s2 / 100) * 100, g=round((val - price - s2) / 100) * 100)
             # 리모델링
-            s2, e2, v2, m = remodel(ba, f0, n, e, v84, k, f1=(st or {}).get('f1'), n1=(st or {}).get('n1'))
+            s2, e2, v2, m = remodel(ba, f0, n, e, v84, k, f1=(st or {}).get('f1'), n1=(st or {}).get('n1'), gfa=pm[5] if pm and pm[5] < ta * 3 else None)
             o['rm'] = dict(sh=round(s2 / 100) * 100, e=round(e2), v=round(v2 / 100) * 100, g=round((v2 - price - s2) / 100) * 100, m=m)
             pb = sum(P[q].area for q in ks if isinstance(OW.get(q), dict) and OW[q].get('pub')) / max(sum(P[q].area for q in ks), 1e-12)
             if pb > .5: o['pb'] = 1  # 땅 주인이 국가·시·구: 건물만 가진 단지(이촌 시범·중산)이거나 토지대장이 정리 안 된 곳
@@ -251,7 +252,7 @@ def check(al, newval):
                 print('  리모델링 완공:', c['n'], c['by'], c['hh'], {b: x[2] for b, x in c['last'].items()}, '새 아파트 추정', v, flush=True)
     s = remodel(30050, 174, 498, 84, 170000, cost=669 / 3.3058, f1=243, n1=572)
     print(f'  더샵둔촌포레 식 확인: 분담금 {s[0] / 1e4:.1f}억 (실제 약 2.6억) · 전용 {s[1]:.0f}㎡ (실제 84→93~95) · 늘린 세대 {s[3]} (실제 74)', flush=True)
-    s = remodel(6000, 397, 240, 80, 364700, k=CAP_K, cost=1137 / 3.3058)
+    s = remodel(6000, 397, 240, 80, 364700, k=CAP_K, cost=1137 / 3.3058, gfa=50000)
     print(f'  청담건영 식 확인: 분담금 {s[0] / 1e4:.1f}억 (보도 평균 약 5.7억) · 늘린 세대 {s[3]} (실제 22)', flush=True)
-    s = remodel(37250, 230, 653, 105, 330000, k=CAP_K, cost=853 / 3.3058)
+    s = remodel(37250, 230, 653, 105, 330000, k=CAP_K, cost=853 / 3.3058, gfa=178216, n1=750)
     print(f'  이촌현대 식 확인: 분담금 {s[0] / 1e4:.1f}억 (보도 83㎡ 약 3억, 139㎡ 약 6억) · 늘린 세대 {s[3]} (실제 97)', flush=True)

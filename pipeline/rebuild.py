@@ -3,7 +3,7 @@
     서울플랜+에는 유형이 '신속통합기획'으로만 적혀 재개발(빌라)로 다루던 단지도 재건축으로 바로잡음
   - main(): 재건축 구역마다 zfeas.json {구역: [비례율, 현재 용적률, 새 용적률, 지금 세대, 새 세대, 세대당 대지㎡, 세대당 종전가, 공급㎡/세대, 용도지역, 추정 표시]}
     비례율 = (분양 수입 − 사업비) ÷ 종전자산. 수입: 조합원분은 새 아파트 시세의 71%(MEMA), 일반분양 80%, 임대는 공급㎡당 330만원.
-    사업비: 연면적(용적률 연면적 × 1.6) × ㎡당 270만원(평당 약 890만원) × 1.3. 종전자산: 지금 매매가 × 전용면적 합
+    사업비: 연면적(용적률 연면적 × 1.54, 승인된 곳은 실제 값) × ㎡당 290만원(평당 약 960만원) × 1.3. 종전자산: 지금 매매가 × 전용면적 합
     2026-12-27 고시와 견줌: 명일 고덕현대 101 → 102, 유원제일2차 98 → 94, 은마 83 → 77, 성산시영 100 → 66, 압구정3 54 → 95. 고시 재건축이 모두 101% 이하라 100에서 자름
   python -m pipeline.rebuild"""
 import json, re, statistics
@@ -14,7 +14,7 @@ from .common import RAW, OUT, SEED, rd
 
 FAR = [('제1종일반', 200), ('제2종일반', 250), ('제3종일반', 300), ('준주거', 400), ('일반상업', 600), ('준공업', 300)]  # 재건축 법적상한 용적률 (준주거·상업·준공업은 흔한 계획값)
 RENT = .118   # 임대 비율: 서울 재건축 126곳 중위
-COST, UNDER, ETC, GEN, RENT_P = 270, 1.6, 1.3, .80, 330
+COST, UNDER, ETC, GEN, RENT_P = 290, 1.54, 1.3, .80, 330  # 공사비 평당 약 960만원: 2026년 하반기 서울 입찰 오금현대 962·목동13 980·목동4 1,010·마천1 931만원. 총연면적 배율 1.54: 주택인허가대장에 승인된 재건축 41곳 중위(1.42~1.63)
 CEIL, TOP, CAP_MAX = 9000 / 3.3058, 13000 / 3.3058, 86  # 상한제 지역 분양가 천장(평당 9천만원), 이보다 비싼 새 아파트(평당 1.3억)는 공사비 1.25배(평당 약 1,110만원: 압구정 1,120~1,280만원), 상한제 지역에서 고시·보도된 비례율은 모두 86% 이하라 거기서 자름
 CAPPED, CAP_K = ('강남구', '서초구', '송파구', '용산구'), .77  # 분양가상한제 지역: 시세보다 훨씬 싸게 분양 → 고시 4곳(은마·잠실5·대치쌍용2·압구정3)에 맞춰 분양 수입을 0.77배로
 num = lambda s: float(re.sub(r'[^\d.]', '', str(s or '')) or 0)
@@ -87,14 +87,14 @@ def unit(la):
     return X[-1][1]
 
 
-def feas(ba, far, f0, n, pu, pr, v59, v84, ppm_old, k=1, mema=71):
+def feas(ba, far, f0, n, pu, pr, v59, v84, ppm_old, k=1, mema=71, under=UNDER):
     """→ (비례율 %, 세대당 종전가, 세대당 공급㎡)"""
     g = ba * far / 100 * .97; sup = g / pu; ppm = (v84 / 112 + v59 / 79) / 2
     rs = min(sup, 70); fl = g - pr * rs; mf = min(n * fl / max(pu - pr, 1), fl)
     u, g_ = k * ppm * mema / 100, k * ppm * GEN; hi = ppm > TOP
     if k < 1: u, g_ = min(u, CEIL), min(g_, CEIL)
     rev = mf * u + (fl - mf) * g_ + pr * rs * RENT_P
-    cost = ba * far / 100 * UNDER * COST * (1.25 if hi else 1) * ETC; val = ba * f0 / 100 * .8 * ppm_old
+    cost = ba * far / 100 * under * COST * (1.25 if hi else 1) * ETC; val = ba * f0 / 100 * .8 * ppm_old
     return (rev - cost) / val * 100, val / n, sup
 
 
@@ -135,6 +135,7 @@ def main():
             if zt is not None:
                 for q in zt.query(g.representative_point(), predicate='intersects'): a['z'][zs[q][1]] += m
     out, skip, bad = {}, defaultdict(int), []
+    hgn = 0
     for i in R:
         p, a, v, b = Z[i], A.get(i), V.get(str(i)), I.get(str(i))
         if not a or not v or not v.get('v84') or not v.get('v59') or not b or b.get('k') != 'apt' or not b.get('ex'): skip['시세·거래 없음'] += 1; continue
@@ -146,10 +147,12 @@ def main():
         far = p.get('pf') if (p.get('pf') or 0) > 100 else next((f for k, f in FAR if k in zn), 300)
         pu = p.get('pu') or p.get('bh') or round(ba * far / 100 / unit(ba / max(n, 1))); pr = p.get('pr') if p.get('pr') is not None else round(pu * RENT)
         f0 = a['far'] / ba * 100
-        r, val, sup = feas(ba, far, f0, n, pu, pr, v['v59'], v['v84'], b['pr'] / b['ex'], CAP_K if p.get('gu') in CAPPED else 1)
+        real = p.get('hg') and p.get('pf') and p['hg'] / (ba * far / 100); under = min(max(real, 1.2), 1.95) if real and 1 < real < 2.3 else UNDER; hgn += under != UNDER  # 인허가대장에 승인된 총연면적이 있으면 그것으로
+        r, val, sup = feas(ba, far, f0, n, pu, pr, v['v59'], v['v84'], b['pr'] / b['ex'], CAP_K if p.get('gu') in CAPPED else 1, under=under)
         out[str(i)] = [round(min(max(r, 30), CAP_MAX if p.get('gu') in CAPPED else 100)), round(f0), round(far), n, pu, round(ba / n, 1), round(val / 100) * 100, round(sup), zn, int(not p.get('pf')) + 2 * int(not (p.get('pu') or p.get('bh'))), round(r)]
     (OUT / 'zfeas.json').write_text(json.dumps(dict(z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     rs = sorted(x[10] for x in out.values()); pre = [(x[10], Z[int(i)]['n']) for i, x in out.items() if Z[int(i)].get('si', -1) < 0]
+    print(f'  승인된 연면적으로 공사비를 계산한 곳 {hgn}', flush=True)
     print(f"재건축 사업성 {len(out)}/{len(R)}곳 (못 한 까닭 {dict(skip)}) · 비례율 추정 중위 {rs[len(rs) // 2] if rs else None}", flush=True)
     print('  지정 전인데 못 한 곳:', bad, flush=True)
     print('  고시와 견줌:', [(Z[int(i)]['n'][:10], Z[int(i)]['of']['r'], x[10]) for i, x in out.items() if (Z[int(i)].get('of') or {}).get('r')], flush=True)
