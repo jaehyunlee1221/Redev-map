@@ -42,6 +42,8 @@ def detail(page):
     m = re.search(r'동의율(.{0,120})', t); q = re.findall(r'(\d{2,3}(?:\.\d+)?)\s*%', m.group(1)) if m else []
     if q: o['ag'] = float(q[-1])
     m = re.search(r'설립\s*인가일?\s*[:：]?\s*(\d{4})\s*[.\-년]\s*(\d{1,2})\s*[.\-월]\s*(\d{1,2})', t)
+    j = [d + n for d, n in re.findall(r'([가-힣]{1,5}\d?(?:동\d가|동|가))\s*(\d{1,4}(?:-\d{1,4})?)(?=\s*(?:번지|일대|일원|외|[(,)]|$|\s))(?!\s*(?:호|동|층|명))', t)]
+    if j: o['ad'] = list(dict.fromkeys(j))[:5]
     if m: o['ok'] = '%s-%02d-%02d' % (m.group(1), int(m.group(2)), int(m.group(3)))
     return o
 
@@ -104,8 +106,8 @@ def one(gu, old):
             for x in R: got.setdefault(x[3], x)
             time.sleep(1)
             if len(R) < 50: break
-    todo = [x for x in got.values() if len(x) == 4 and re.search('리모델링.*조합.*인가', x[1])]
-    for x in sorted(todo, reverse=True)[:40]:  # 조합 인가 공고 본문에서 조합원 수·동의율
+    todo = [x for x in got.values() if len(x) == 4 and '리모델링' in x[1]]
+    for x in sorted(todo, reverse=True)[:60]:  # 리모델링 공고 본문에서 지번·조합원 수·동의율
         try: x.append(detail(decode(S.get(url(gu, x[3]), timeout=30).content)))
         except Exception: pass
         time.sleep(1)
