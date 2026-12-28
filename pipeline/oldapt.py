@@ -11,6 +11,7 @@ from shapely.geometry import shape, Point
 from shapely.ops import unary_union
 from shapely import STRtree
 from .common import OUT, RAW, SEED, rd
+from . import gosi
 from .metrics import num, pnu_of
 from .rebuild import FAR, RENT, unit, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
 
@@ -74,6 +75,33 @@ ZONED = ('UDT100', 'UDT000', 'UDT999', 'UDR100', 'UDR999', 'UQP110')  # 필지�
 LUN = dict(UDT100='정비구역', UDT000='정비구역', UDT999='정비구역', UDR100='재개발구역', UDR999='재개발구역', UQP110='아파트지구', UQP130='리모델링지구', UQQ900='개발행위허가제한지역', UDK200='소규모주택정비 관리지역')
 
 
+def key(s):
+    """단지 이름 비교용. 차수는 어디 있든 끝으로: '가락(1차)쌍용'·'가락쌍용1차' → '가락쌍용1', '목동2차우성' → '목동우성2'"""
+    s = re.sub(r'\s|아파트|제(?=\d)', '', s or ''); m = re.search(r'(\d+)(?:차|단지)', s)
+    if m: s = s[:m.start()] + s[m.end():]
+    return re.sub(r'\(.*?\)|[()]', '', s) + (m.group(1) if m else '')
+
+
+def official(G, gu, dong, raw, jib=()):
+    """구청 공고(gosi.load) 가운데 이 단지 것 → (공고 이름들, status). jib=None(한 지번에 여러 단지, 예: 사당동 105 우성·극동·신동아)이면 이름으로만. 공고 본문에 지번이 있으면 그 지번으로 붙이고(같은 동 다른 지번이면 이름이 같아도 뺌),
+    없으면 동·구 이름을 붙이거나 '1차'를 뺀 이름까지 맞춰 봄. 그래도 없으면 '이수신동아4단지'처럼 뒤가 같은 것(차수까지 있는 이름만)"""
+    b = re.sub(r'(\d*가?동|동\d+가)$', '', dong); b = b if len(b) > 1 else dong; K = {key(x) for x in raw}; M = G.get(gu, {})
+    N = K | {b + x for x in K} | {x + b for x in K}; N |= {x[:-1] for x in N if re.search(r'\D1$', x)}; N |= {gu[:-1] + x for x in K if len(x) >= 4}
+    AD = {n: {a for r in L if len(r) > 4 and jib is not None for a in r[4].get('ad', [])} for n, L in M.items()}; at = [n for n in M if AD[n] & set(jib or ())]
+    free = [n for n in M if n not in at and not any(re.match(re.escape(dong) + r'\d', a) for a in AD[n])]
+    hit = at + [n for n in free if key(n) in N and len(key(n)) > 2] or [n for n in free if any(len(x) >= 4 and re.search(r'\D\d$', x) and key(n).endswith(x) for x in K)]
+    return hit, gosi.status([r for n in hit for r in M[n]]) if hit else None
+
+
+def merge_status(sd, gs, url):
+    """언론·정보몽땅 상황(sd)과 구청 공고(gs)를 합침. 공고가 근거이고, 언론이 더 최근이면 언론 내용을 앞에 두고 공고를 덧붙임"""
+    m = gs[4]; more = ', '.join(x for x in (f"첫 인가 {m['ok'][:7]}" if m.get('ok') and m['ok'][:7] < gs[2][:7] else '', f"조합원 {m['mb']:,}명" if m.get('mb') else '', f"동의율 {m['ag']:.0f}%" if m.get('ag') else '') if x)
+    t = f"{gs[0]}({gs[2]}{', ' + more if more else ''})"
+    if not sd: return [t, gs[1], gs[2][:7], url, 1]
+    if sd[4] or (gs[2][:7] > (sd[2] or '') and gs[1] != sd[1]): return [t, gs[1], gs[2][:7], url, 1]
+    return [f"{sd[0]} / 구청 공고: {t}", sd[1], max(sd[2], gs[2][:7]), url, 1]
+
+
 def split(H, T):
     """한 지번에 다른 단지가 같이 있으면(사당동 105 우성·극동·신동아, 돈암동 609-1 한진·한신) 건물 이름별로 나눔 → [(이름, 세대 비율, 연면적 비율, 거래)]. 땅은 연면적 비율로 나눈다고 봄"""
     G = defaultdict(lambda: [0, 0.0])
@@ -117,6 +145,7 @@ def run(al, newval):
     for v in allc:  # 정보몽땅에 재건축 등 사업장이 있으면 지도에 구역이 없어도 뺌 (조합설립인가 난 곳을 '정비구역 아님'으로 보여주면 현금청산 위험을 놓침)
         if v['k'] != '리모델링' and not re.search('취소|해산|청산|해제', v['s'] or ''):
             nm = re.sub(r'\s|\(가칭\)', '', v['n']); listed[v['gu']] |= {re.sub(r'\s', '', v['a'] or '')} | {HAN(w) for w in re.findall(r'^(.+?)(?:아파트|주택재건축|재건축|소규모)', nm)}
+    G, used = gosi.load(), set()
     q = RAW / 'stations.json'; ST = json.loads(q.read_text(encoding='utf-8')) if q.exists() else []
     Y, out, skip, got = date.today().year, [], defaultdict(int), set()
     lost, seen = [], []
@@ -145,7 +174,8 @@ def run(al, newval):
             raw = {re.sub(r'\s', '', t['n']) for t in T} | {HAN(t['n']) for t in T} | {nm}
             st = next((s for s in seed if s['gu'] == gu and s.get('dong', dong) == dong and any(re.search(s['m'], x) for x in raw)), None)
             cl = next((v for v in CL if v['gu'] == gu and re.sub(r'\s', '', v['a']) in jib), None)
-            if st or cl: got.add(id(st or cl))
+            hg, gs = official(G, gu, dong, raw, None if S else jib); used |= {(gu, x) for x in hg}
+            if st or cl or gs: got.add(id(st or cl))
             elif n < MIN_HH or y > Y - AGE: continue  # 추진이 확인된 곳은 작거나 덜 오래됐어도 넣음
             out_ = bool(hit or (dong == '압구정동' and y < 1990) or (names | jib) & listed[gu])
             if y < 1990 and any(c in ZONED and j == '1' for q in ks for c, j in LU.get(q, [])): seen.append((gu, nm, y, n, out_))
@@ -188,8 +218,9 @@ def run(al, newval):
             if (st or {}).get('f1'): o['rm']['f1'] = st['f1']
             fl = sorted({LUN[c] for q in ks for c, j in LU.get(q, []) if c in LUN and j == '1'})
             if fl: o['lu'] = fl
-            if st: o['st'] = [st['s'], st['k'], st['d'], st['u']]
-            if cl and not st: o['st'] = [f"리모델링 {cl['s'] or '조합'} (정보몽땅)", 'r', '', 'https://cleanup.seoul.go.kr']
+            sd_ = [st['s'], st['k'], st['d'], st['u'], 0] if st else [f"리모델링 {cl['s'] or '조합'} (정보몽땅)", 'r', '', 'https://cleanup.seoul.go.kr', 1] if cl else None
+            if gs: sd_ = merge_status(sd_, gs, gosi.url(gu, gs[3]))
+            if sd_: o['st'] = sd_
             out.append(o)
     (OUT / 'oldapt.json').write_text(json.dumps(dict(asof=str(date.today()), rb=YR_RB, rm=YR_RM, a=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"  용적률 완화 계산 {sum('up' in o for o in out)}곳, 완화되면 비례율 80% 넘는 곳 {sum('up' in o and o['up']['r'] >= 80 and o['up']['g'] > 0 for o in out)} (지금 기준 {sum((o['rb']['r'] or 0) >= 80 and o['rb']['g'] > 0 for o in out)})")
@@ -198,6 +229,7 @@ def run(al, newval):
     print(f"  토지이용계획으로 확인: 정비구역·아파트지구 필지의 1990년 전 단지 {len(seen)}곳 중 {sum(s[4] for s in seen)}곳을 이미 걸러냈고, 못 거른 곳 {[s[:4] for s in seen if not s[4]]}", flush=True)
     print('  추진 상황:', [(o['n'], o['st'][0][:22]) for o in out if o.get('st')], flush=True)
     print('  목록에 못 붙인 곳:', [(s['gu'], s['m']) for s in seed if id(s) not in got] + [(v['gu'], v['n'], v['a']) for v in CL if id(v) not in got], '· 추진 중인데 계산에서 빠진 곳:', lost, flush=True)
+    print(f"  구청 공고로 확인된 곳 {sum(len(o.get('st', [])) > 4 and o['st'][4] == 1 for o in out)} · 공고에는 있는데 못 붙인 이름:", [(g, n, gosi.status(L)[0], gosi.status(L)[2]) for g, m in G.items() for n, L in m.items() if (g, n) not in used and gosi.status(L)], flush=True)
     return out
 
 
