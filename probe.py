@@ -25,4 +25,5 @@ print('큰 것',len(B))
 for k in ('문정동 104','반포동 46','답십리동 464-1','잠원동 59-12','목동 327','청담동 134-38','광장동 145','이촌동 301-160','둔촌동 30','오금동 165','자양동 579','행당동 346'):
     L=[s(x) for x in R if re.search(re.escape(k)+r'(\s|$|번지)',x['PLAT_PLC'])];L.sort(key=lambda z:(-z[3],str(z[6])));print('##',k,len(L),L[:5])
 print('RM',[b for b in B if '리모델링' in str(b[1])][:40])
-print('JSON',json.dumps(B,ensure_ascii=False))
+D=[[b[0],b[1],round(b[3]),int(b[4]),b[6],b[7],b[8],b[9]] for b in B if b[3]>=5000 and str(b[6])>='2005']
+for a in range(0,len(D),60): print('JSON',json.dumps(D[a:a+60],ensure_ascii=False,separators=(',',':')))
