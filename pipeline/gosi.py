@@ -1,6 +1,6 @@
 """구청 고시공고(새올전자민원창구)에서 리모델링·재건축 진단 공고를 주 1회 읽음 → data/raw/gosi.json {구: {d: 받은 때, n: [[날짜, 제목, 부서, 관리번호], ...]}}
   - 근거: 구청장은 리모델링주택조합을 인가(설립·변경·해산)하면 홈페이지에 공고해야 함 (주택법 시행령 제20조)
-  - robots.txt가 막은 구(성동·금천 등)와 광진·용산(구청 홈페이지가 막음)은 읽지 않음. 해외에서 접속이 끊기는 구가 있어 실패하면 지난번 것을 그대로 씀
+  - robots.txt가 막은 구(강남·강서·금천·성동)는 읽지 않음. 해외에서 접속이 끊기는 구가 있어 실패하면 지난번 것을 그대로 씀
   python -m pipeline.gosi"""
 import json, re, time
 import urllib.robotparser as RP
@@ -8,12 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from .common import RAW
 
-HOST = {'중랑구': 'jungnang', '성북구': 'sb', '강북구': 'gangbuk', '은평구': 'ep', '서대문구': 'sdm', '마포구': 'mapo', '양천구': 'yangcheon', '구로구': 'guro',
-        '영등포구': 'ydp', '관악구': 'gwanak', '서초구': 'seocho', '강동구': 'gangdong', '동대문구': 'ddm', '동작구': 'dongjak'}
+HOST = {**{g: f'eminwon.{h}.go.kr' for g, h in (('중랑구', 'jungnang'), ('강북구', 'gangbuk'), ('은평구', 'ep'), ('서대문구', 'sdm'), ('마포구', 'mapo'), ('양천구', 'yangcheon'), ('구로구', 'guro'),
+                                                  ('영등포구', 'ydp'), ('관악구', 'gwanak'), ('서초구', 'seocho'), ('강동구', 'gangdong'), ('동대문구', 'ddm'))},
+        **{g: f'{h}.eminwon.seoul.kr' for g, h in (('동작구', 'dongjak'), ('송파구', 'songpa'), ('광진구', 'gwangjin'), ('도봉구', 'dobong'), ('종로구', 'jongno'))}}
 P = '/emwp/gov/mogaha/ntis/web/ofr/action/OfrAction.do'
 H = {'User-Agent': 'Mozilla/5.0 (Redev-map; https://github.com/jaehyunlee1221/Redev-map)'}
 WORDS, DAYS = ('리모델링', '안전진단', '재건축진단'), 6
-url = lambda gu, no: f"http{'' if gu == '동작구' else 's'}://eminwon.{HOST[gu]}.go.kr{P}?jndinm=OfrNotAncmtEJB&context=NTIS&method=selectOfrNotAncmt&methodnm=selectOfrNotAncmtRegst&homepage_pbs_yn=Y&subCheck=Y&not_ancmt_mgt_no={no}"
+url = lambda gu, no: f"https://{HOST[gu]}{P}?jndinm=OfrNotAncmtEJB&context=NTIS&method=selectOfrNotAncmt&methodnm=selectOfrNotAncmtRegst&homepage_pbs_yn=Y&subCheck=Y&not_ancmt_mgt_no={no}"
 
 
 def decode(b): return max((b.decode(e, 'ignore') for e in ('utf-8', 'euc-kr')), key=lambda z: len(re.findall('공고|고시|검색|번호', z)))
@@ -33,12 +34,24 @@ def rows(page):
     return out
 
 
+def detail(page):
+    """인가 공고 본문 → {조합원 수, 동의율}. 변경 공고는 '전 → 후'라 마지막 값"""
+    t = re.sub(r'<script.*?</script>|<style.*?</style>', '', page, flags=re.S); t = re.sub(r'\s+', ' ', re.sub('<[^>]+>|&nbsp;', ' ', t)); o = {}
+    m = re.search(r'조합원\s*(?:의\s*)?수\s*[:：]?(.{0,60})', t); q = re.findall(r'([\d,]+)\s*(?:명|인)', m.group(1)) if m else []
+    if q: o['mb'] = int(q[-1].replace(',', ''))
+    m = re.search(r'동의율(.{0,120})', t); q = re.findall(r'(\d{2,3}(?:\.\d+)?)\s*%', m.group(1)) if m else []
+    if q: o['ag'] = float(q[-1])
+    m = re.search(r'설립\s*인가일?\s*[:：]?\s*(\d{4})\s*[.\-년]\s*(\d{1,2})\s*[.\-월]\s*(\d{1,2})', t)
+    if m: o['ok'] = '%s-%02d-%02d' % (m.group(1), int(m.group(2)), int(m.group(3)))
+    return o
+
+
 def name_of(t):
     """공고 제목 → 단지 이름. '신도림우성3차 리모델링주택조합 설립(변경)인가 공고' → '신도림우성3차'"""
     t = re.sub(r'\[[^\]]*\]|[「」\'"“”]|\(아\)', ' ', t)
     m = re.search(r'([가-힣A-Za-z0-9·,\-() ]+?)\s*(?:아파트|APT)?\s*(?:리모델링|재건축\s*(?:진단|판정|안전진단)|(?:정밀)?안전진단)', t)
     if not m: return ''
-    w = [x for x in m.group(1).split() if x not in ('아파트', '공동주택', '주택건설공사', '감리자', '모집', '공고', '정정', '정밀', '재건축')]
+    w = [x for x in m.group(1).split('(' if m.group(1).count('(') > m.group(1).count(')') else '\0')[-1].split() if x not in ('아파트', '공동주택', '주택건설공사', '감리자', '모집', '공고', '정정', '정밀', '재건축')]
     if len(w) > 1 and re.fullmatch(r'[가-힣]+\d*가?동', w[0]): w = w[1:]
     return re.sub(r'아파트$', '', ''.join(w[-2:] if len(w) > 1 and len(w[-1]) < 3 else w[-1:]))
 
@@ -53,14 +66,17 @@ STEP = (  # (제목에 있는 말, 순위, 보여줄 말, 상태 k: r 리모델�
 def status(L):
     """한 단지의 공고들 → [문구, k, 날짜, 관리번호]. 가장 뒤 단계의 최근 공고. 해산 뒤에 새 인가가 있으면 새 인가가 이김"""
     E = []
-    for dt, t, dep, no in L:
+    for dt, t, dep, no, *_ in L:
         s = next((x for x in STEP if re.search(x[0], t)), None)
         if s: E.append((s[1], dt, s[2], s[3], no))
     if not E: return None
     x = max((e for e in E if e[3] == 'x'), key=lambda e: e[1], default=None)
     live = [e for e in E if e[3] != 'x' and (not x or e[1] > x[1])]
     b = max(live, key=lambda e: (e[0], e[1])) if live else x
-    return [b[2], b[3], b[1], b[4]]
+    more = {}
+    for r in sorted(L):
+        if len(r) > 4 and r[4]: more.update(r[4])
+    return [b[2], b[3], b[1], b[4], more]
 
 
 def load(match=None):
@@ -75,7 +91,7 @@ def load(match=None):
 
 
 def one(gu, old):
-    b = f"http{'' if gu == '동작구' else 's'}://eminwon.{HOST[gu]}.go.kr"; S = requests.Session(); S.headers.update(H); got = {r[3]: r for r in old}
+    b = f'https://{HOST[gu]}'; S = requests.Session(); S.headers.update(H); got = {r[3]: r for r in old}
     r = S.get(b + '/robots.txt', timeout=20)
     if r.status_code == 200 and 'user-agent' in r.text.lower():
         rp = RP.RobotFileParser(); rp.parse(r.text.splitlines())
@@ -85,10 +101,15 @@ def one(gu, old):
             d = dict(pageIndex=pg, jndinm='OfrNotAncmtEJB', context='NTIS', method='selectListOfrNotAncmt', methodnm='selectListOfrNotAncmtHomepage', homepage_pbs_yn='Y', subCheck='Y', ofr_pageSize=50, not_ancmt_se_code='01,02,03,04,05,06,07',
                      title='', cha_dep_code_nm='', initValue='N', countYn='Y', list_gubun='A', not_ancmt_sj=w, not_ancmt_cn='', dept_nm='', cgg_code='', yyyy='', not_ancmt_reg_no='', Key='B_Subject', temp=w)
             q = S.post(b + P, data=d, timeout=45); q.raise_for_status(); R = [x for x in rows(decode(q.content)) if w in x[1] or w[:2] in x[1]]
-            for x in R: got[x[3]] = x
+            for x in R: got.setdefault(x[3], x)
             time.sleep(1)
             if len(R) < 50: break
-    return sorted(got.values(), reverse=True)
+    todo = [x for x in got.values() if len(x) == 4 and re.search('리모델링.*조합.*인가', x[1])]
+    for x in sorted(todo, reverse=True)[:40]:  # 조합 인가 공고 본문에서 조합원 수·동의율
+        try: x.append(detail(decode(S.get(url(gu, x[3]), timeout=30).content)))
+        except Exception: pass
+        time.sleep(1)
+    return sorted(got.values(), key=lambda x: x[0], reverse=True)
 
 
 def main():
