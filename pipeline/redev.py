@@ -613,6 +613,8 @@ def main():
     attach(feats, loc)
     from .cleanup import confirm
     confirm(feats)
+    from .hsrgst import advance
+    advance(feats)
     add_notices(feats, loc)
     drop_ba(feats)
     from .rules import REG

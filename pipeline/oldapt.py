@@ -11,7 +11,7 @@ from shapely.geometry import shape, Point
 from shapely.ops import unary_union
 from shapely import STRtree
 from .common import OUT, RAW, SEED, rd
-from . import gosi
+from . import gosi, hsrgst
 from .metrics import num, pnu_of
 from .rebuild import FAR, RENT, unit, COST, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
 
@@ -145,7 +145,7 @@ def run(al, newval):
     for v in allc:  # 정보몽땅에 재건축 등 사업장이 있으면 지도에 구역이 없어도 뺌 (조합설립인가 난 곳을 '정비구역 아님'으로 보여주면 현금청산 위험을 놓침)
         if v['k'] != '리모델링' and not re.search('취소|해산|청산|해제', v['s'] or ''):
             nm = re.sub(r'\s|\(가칭\)', '', v['n']); listed[v['gu']] |= {re.sub(r'\s', '', v['a'] or '')} | {HAN(w) for w in re.findall(r'^(.+?)(?:아파트|주택재건축|재건축|소규모)', nm)}
-    G, used = gosi.load(), set()
+    G, used, HS = gosi.load(), set(), hsrgst.load(); done, seenp = [], []
     q = RAW / 'stations.json'; ST = json.loads(q.read_text(encoding='utf-8')) if q.exists() else []
     Y, out, skip, got = date.today().year, [], defaultdict(int), set()
     lost, seen = [], []
@@ -175,6 +175,10 @@ def run(al, newval):
             st = next((s for s in seed if s['gu'] == gu and s.get('dong', dong) == dong and any(re.search(s['m'], x) for x in raw)), None)
             cl = next((v for v in CL if v['gu'] == gu and re.sub(r'\s', '', v['a']) in jib), None)
             hg, gs = official(G, gu, dong, raw, None if S else jib); used |= {(gu, x) for x in hg}
+            X = [x for k in ks for x in HS.get((gu, dong, int(k[11:15]), int(k[15:19])), [])]; rp = hsrgst.rebuild(X)
+            if rp: done.append((gu, nm, rp[7])); skip['정비구역 안'] += 1; continue  # 재건축 사업시행인가가 이미 난 단지 (소규모재건축 등 정비구역 목록에 없는 것)
+            ta = sum(num(b.get('totArea')) for k in ks for b in B.get(k, [])); live = (st and st['k'] in 'rw') or cl or (gs and gs[1] == 'r'); live = 0 if not live else 2 if re.search('허가|승인|착공|공사 중|이주', f"{st and st['s']}{cl and cl['s']}{gs and gs[0]}") else 1; pm = None if S else hsrgst.remodel(X, ta, n0, live)
+            if pm: st = dict(st or dict(s='', k='r', d='', u='')); st['n1'] = st.get('n1') or (pm[6] if n < pm[6] < n * 1.25 else None); seenp.append((gu, nm, pm[7], round(pm[5] / ta, 2)))
             if st or cl or gs: got.add(id(st or cl))
             elif n < MIN_HH or y > Y - AGE: continue  # 추진이 확인된 곳은 작거나 덜 오래됐어도 넣음
             out_ = bool(hit or (dong == '압구정동' and y < 1990) or (names | jib) & listed[gu])
@@ -219,7 +223,11 @@ def run(al, newval):
             fl = sorted({LUN[c] for q in ks for c, j in LU.get(q, []) if c in LUN and j == '1'})
             if fl: o['lu'] = fl
             sd_ = [st['s'], st['k'], st['d'], st['u'], 0] if st else [f"리모델링 {cl['s'] or '조합'} (정보몽땅)", 'r', '', 'https://cleanup.seoul.go.kr', 1] if cl else None
+            if sd_ and not sd_[0]: sd_ = None
             if gs: sd_ = merge_status(sd_, gs, gosi.url(gu, gs[3]))
+            if pm:  # 허가가 난 곳: 시 인허가대장이 가장 뒤 단계라 맨 앞에. 착공·공사 중이면 이미 있는 내용 뒤에
+                t = f"리모델링 허가(사업계획승인) {pm[7]}, 연면적 {ta / 1e4:.1f}만→{pm[5] / 1e4:.1f}만㎡" + (f', {n}→{pm[6]}세대' if n < pm[6] < n * 1.25 else '')
+                sd_ = [t + (f' / {sd_[0]}' if sd_ else ''), 'w' if sd_ and sd_[1] == 'w' else 'r', max(pm[7][:7], (sd_ or ['', '', ''])[2]), hsrgst.PAGE, 1]
             if sd_: o['st'] = sd_
             out.append(o)
     (OUT / 'oldapt.json').write_text(json.dumps(dict(asof=str(date.today()), rb=YR_RB, rm=YR_RM, a=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
@@ -229,6 +237,7 @@ def run(al, newval):
     print(f"  토지이용계획으로 확인: 정비구역·아파트지구 필지의 1990년 전 단지 {len(seen)}곳 중 {sum(s[4] for s in seen)}곳을 이미 걸러냈고, 못 거른 곳 {[s[:4] for s in seen if not s[4]]}", flush=True)
     print('  추진 상황:', [(o['n'], o['st'][0][:22]) for o in out if o.get('st')], flush=True)
     print('  목록에 못 붙인 곳:', [(s['gu'], s['m']) for s in seed if id(s) not in got] + [(v['gu'], v['n'], v['a']) for v in CL if id(v) not in got], '· 추진 중인데 계산에서 빠진 곳:', lost, flush=True)
+    print(f"  주택인허가: 리모델링 허가 {len(seenp)}곳 {seenp} · 재건축 인가가 나서 뺀 곳 {done}", flush=True)
     print(f"  구청 공고로 확인된 곳 {sum(len(o.get('st', [])) > 4 and o['st'][4] == 1 for o in out)} · 공고에는 있는데 못 붙인 이름:", [(g, n, gosi.status(L)[0], gosi.status(L)[2]) for g, m in G.items() for n, L in m.items() if (g, n) not in used and gosi.status(L)], flush=True)
     return out
 

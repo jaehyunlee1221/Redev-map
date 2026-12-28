@@ -1060,3 +1060,19 @@ def test_official_match():
     assert merge_status(None, gs, 'u') == ['리모델링 조합설립인가(2026-06-18, 첫 인가 2023-04, 조합원 204명)', 'r', '2026-06', 'u', 1]
     assert merge_status(['해산 결의', 'x', '2026-09', 'v', 0], gs, 'u')[1] == 'x'  # 언론이 더 최근이면 언론
     assert merge_status(['해산 결의', 'x', '2026-01', 'v', 0], gs, 'u')[1] == 'r'
+
+
+def test_hsrgst():
+    from pipeline.hsrgst import row, rebuild, remodel, advance
+    x = dict(PLAT_PLC='서울특별시 구로구 신도림동 312-17', BLDG_NM='', GFA=38477, TOL_HH_CNT=0, APRV_YMD='2026-09-30', BGNCST_YMD='', USE_INSP_YMD='')
+    assert row(x)[:4] == ['구로구', '신도림동', 312, 17] and row({**x, 'GFA': 120}) is None and row({**x, 'GFA': 49102842}) is None  # 집수리·소수점 빠진 줄
+    r = lambda gfa, d, nm='', hh=0, end='': ['구로구', '신도림동', 312, 17, nm, gfa, hh, d, '', end]
+    assert remodel([r(38477, '2026-09-30')], 16428, 169, True)[7] == '2026-09-30' and remodel([r(38477, '2026-09-30')], 16428, 169, False) is None
+    assert remodel([r(55199, '2019-04-05'), r(55199, '2026-07-03')], 40000, 656, 2) is None and remodel([r(364250, '2021-05-04')], 249000, 2123, 1) is None and remodel([r(41000, '2026-10-19')], 28000, 200, 2)  # 예전부터 같은 연면적 = 지금 건물(지하 포함)의 수리 허가
+    assert remodel([r(38477, '2026-09-30', end='2026-11-01')], 16428, 169, True) is None and rebuild([r(1, '2026-01-01', '가락극동아파트 재건축정비사업', 999)])[6] == 999
+    D = {1: [['송파구', '가락동', 192, 0, '가락극동아파트 재건축정비사업', 200000, 999, '2026-08-31', '', '']], 2: [['강북구', '미아동', 3, 0, '미아3재정비촉진구역 주택재개발 정비사업', 150000, 1037, '2021-07-16', '', '']]}
+    F = [dict(properties=p) for p in (dict(n='가락극동', gu='송파구', t='공동주택재건축', s='건축심의', si=3, jo='2020-06-26', bh=999, a='가락동192'),
+                                      dict(n='미아3구역 가로주택정비사업', gu='강북구', c='가로주택', t='가로주택정비사업', s='조합설립인가', si=2, a='미아동 7'))]
+    advance(F, D); assert (F[0]['properties']['si'], F[0]['properties']['sa']) == (4, '2026-08-31') and F[1]['properties']['si'] == 2
+    from pipeline.rules import mark
+    mark(F[0]['properties'], '11710'); assert F[0]['properties'].get('bx') and 'bxe' not in F[0]['properties']  # 인가가 났으니 3년 지연 예외 안내가 사라짐

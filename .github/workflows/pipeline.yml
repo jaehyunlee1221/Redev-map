@@ -66,6 +66,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: python -m pipeline.gosi 2>&1 | tee gosi.log; exit ${PIPESTATUS[0]}
+      - name: hsrgst                        # 서울시 주택인허가 기본개요 14만 건 → 큰 공사만 (매주, 1분쯤)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: python -m pipeline.hsrgst 2>&1 | tee hsrgst.log; exit ${PIPESTATUS[0]}
+        env: { SEOUL_API_KEY: '${{ secrets.SEOUL_API_KEY }}' }
       - name: save                          # 일부 실패해도 받은 건 보관 → 다음 실행에서 이어받음
         if: always()
         continue-on-error: true
@@ -145,7 +150,7 @@ jobs:
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'cleanup', 'gosi', 'own', 'rebuild', 'risk', 'changes', 'check'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'cleanup', 'gosi', 'hsrgst', 'own', 'rebuild', 'risk', 'changes', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
