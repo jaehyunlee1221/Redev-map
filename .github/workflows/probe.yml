@@ -1,11 +1,9 @@
 on: {push: {branches: [probe-cleanup]}}
+permissions: {contents: read, actions: read}
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - run: pip -q install requests pymupdf && python probe.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: out, path: out/, retention-days: 3}
+      - uses: actions/download-artifact@v4
+        with: {name: out, path: out, run-id: 52450358205, github-token: '${{ github.token }}'}
+      - run: xz -9e -k out/n.json; ls -l out; base64 -w 4000 out/n.json.xz | sed 's/^/B64 /'
