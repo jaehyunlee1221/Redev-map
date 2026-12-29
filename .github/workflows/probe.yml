@@ -2,8 +2,10 @@ on: {push: {branches: [probe-cleanup]}}
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: pip -q install requests && python probe.py
-        env: { SEOUL_API_KEY: '${{ secrets.SEOUL_API_KEY }}' }
+      - run: pip -q install requests pymupdf && python probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: out, path: out/, retention-days: 3}
