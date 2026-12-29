@@ -1,22 +1,26 @@
-import re,requests,json
+import re,requests,json,time
 s=requests.Session();s.headers['User-Agent']='Mozilla/5.0 (redev-map; personal research)'
 B='https://urban.seoul.go.kr'
-t=s.get(B+'/content/js/PMNU4030100001.js',timeout=30).text
-x=s.get(B+'/static/script/commonNew.js',timeout=30).text;k=x.find('fnAjaxSubmit');print('AJ',x[k-50:k+2500].replace('\n',' ').replace('\t',''));c=s.get(B+'/static/script/csrf.js',timeout=30).text;print('CS',c[:1800].replace('\n',' ').replace('\t',''))
-i=t.find('"onRowClick"');print('ROW',t[i:i+3500].replace('\n',' ').replace('\t',''))
 h=s.get(B+'/view/html/PMNU4030100001',timeout=30).text
-m=re.search(r'csrf_value\W+content=.([^"]+)',h);print('TOK',bool(m),re.findall(r'<meta[^>]*csrf[^>]*>',h)[:3]);tok=m[1] if m else ''
-s.headers.update({'X-CSRF-TOKEN':tok,'Content-Type':'application/json; charset=UTF-8','X-Requested-With':'XMLHttpRequest','Referer':B+'/view/html/PMNU4030100001'})
-
-import itertools
-base=dict(pageNo=1,pageSize=5,keywordList=['정비계획'],pubSiteCode='',organCode='',bgnDate='',endDate='',srchType='title',noticeCode='')
-def go(tag,q,**k):
-    r=s.post(B+'/ntfc/getNtfcList.json',data=json.dumps(q),timeout=60,**k);print('T',tag,r.status_code,r.text[:300].replace('\n',' '))
-go('기본',base)
-go('_csrf 헤더',base,headers={'_csrf':tok})
-go('_csrf 쿼리',base,params={'_csrf':tok})
-go('본문',{**base,'_csrf':tok})
-go('날짜',{**base,'noticeBgnDt':'2025-01-01','noticeEndDt':'2026-12-29'})
-for f in ('all','common','commonNew'):
-    x=s.get(B+f'/static/script/{f}.js',timeout=30).text
-    for m in re.finditer('fnAjaxSubmit *=|function fnAjaxSubmit',x): print('AJDEF',f,re.sub(r'\s+',' ',x[m.start():m.start()+1800]))
+s.headers.update({'X-CSRF-TOKEN':re.search(r'csrf_value" content="([^"]+)',h)[1],'Content-Type':'application/json; charset=UTF-8','X-Requested-With':'XMLHttpRequest','Referer':B+'/view/html/PMNU4030100001'})
+def post(u,q):
+    r=s.post(B+u,data=json.dumps(q),timeout=60);r.encoding='utf-8'
+    try:return r.json()
+    except Exception:print('ERR',u,q,r.text[:100])
+base=dict(pubSiteCode='',organCode='',bgnDate='',endDate='',srchType='title',noticeCode='')
+G={}
+for kw in ('정비계획','정비구역'):
+    for p in range(1,60):
+        j=post('/ntfc/getNtfcList.json',{**base,'pageNo':p,'pageSize':15,'keywordList':[kw]})
+        if not j: break
+        C=j['content']
+        if p==1: print('Q',kw,j.get('totalElements'),[c['noticeDate'] for c in C[:4]])
+        for v in C: G[v['noticeCode']]=v
+        time.sleep(.4)
+        if not C or all(str(c['noticeDate'])[:4]<'2023' and not str(c['noticeDate']).isdigit() for c in C): break
+        if str(C[-1]['noticeDate']).isdigit() and C[-1]['noticeDate']<1672531200000: break
+    print('쪽',p,len(G))
+v=next(iter(G.values()));print('ONE',json.dumps({k:x for k,x in v.items() if x not in(None,'',False,[])},ensure_ascii=False)[:1500])
+d=post('/ntfc/getNtfcDt.json',dict(noticeCode=v['noticeCode'],statusCode=v.get('noticeStatus')))
+print('DT',json.dumps({k:x for k,x in d.items() if x not in(None,'',False,[]) and k!='content'},ensure_ascii=False)[:2500])
+for v in G.values(): print('L',v['noticeCode'],v['noticeDate'],v['noticeNo'],(v.get('organ')or{}).get('insttName'),v['title'])
