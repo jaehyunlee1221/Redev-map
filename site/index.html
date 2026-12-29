@@ -522,7 +522,7 @@ function rightOf(i, t, A) {  // → { appr 감정가, right 권리가액, how �
   } else if (hp) {
     const at = apt || t[15], k = at ? of.kh ?? A.kha : Math.round((ZI.z[i].kh ?? ADEF.kh) * A.kh / ADEF.kh * (t[11] && new Date().getFullYear() - t[11] <= 5 ? .8 : 1) * 100) / 100;
     a = hp * k; how = `공시가격 ${eok(hp)}${my ? '(직접 입력)' : t.hq ? `(같은 구역 비슷한 집 ${t.hq}채로 어림)` : t[13] ? `(${t[13]}년)` : ''} × ${k}${at ? of.kh ? '(이 구역 고시)' : '' : t[11] && new Date().getFullYear() - t[11] <= 5 ? '(신축 빌라는 공시가격이 이미 높아 배율을 낮춤)' : '(사업 단계에 맞춘 배율)'}`;
-  } else if (apt) { const ko = FE?.o?.[i] ?? 1; a = mv * ko; how = `재건축 아파트는 시세로 평가 → ${t[17] || t[18] ? '비슷한 평형의 실거래·호가 중 낮은 쪽' : '이 집 거래가(지금 시세 환산)'}${t[12] && !t[17] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}${ko !== 1 ? ` × ${ko.toFixed(2)} (이 단지 고시가 종전 집값을 시세의 ${Math.round(ko * 100)}%로 잡음)` : ''}`; }
+  } else if (apt) { const ko = FE?.o?.[i] ?? 1; a = mv * ko; how = `재건축 아파트는 시세로 평가 → ${t[17] || t[18] ? '비슷한 평형의 실거래·호가 중 낮은 쪽' : '이 집 거래가(지금 시세 환산)'}${t[12] && !t[17] ? ` (공시가격 ${eok(t[12])}의 ${(t[2] / t[12]).toFixed(2)}배)` : ''}${ko !== 1 ? ` × ${ko.toFixed(2)} (${Z[i].properties.of?.old ? '이 단지 고시' : '재건축 고시들'}가 종전 집값을 시세의 ${Math.round(ko * 100)}%쯤으로 잡음)` : ''}`; }
   else if (t[4] && t[5]) {
     const age = t[11] ? new Date().getFullYear() - t[11] : 40, k = of.kl ?? A.land;
     a = t[4] * t[5] * k / 1e4 + t[3] * 1.25 * A.bld * Math.max(0.1, 1 - age / 50);
@@ -849,7 +849,7 @@ function invest(i, j, u) {
   // 하나씩 따로 계산하고, 그 영향을 제곱합의 제곱근으로 합침. 전부 동시에 최대로 터지는 일은 드물어서 그냥 더하면 지나치게 박함
   let low = null; const ve = Math.min(Math.max(v.hh && v.hh < 300 ? .12 : .07, Math.abs((v['r' + u] ?? 1) - 1) / 2), .2);  // 새 아파트 시세 추정 오차 (서울 신축 618건을 숨기고 맞힌 결과, 두 방법이 다르면 그 절반)
   if (right != null) {
-    const ra = b.k === 'apt', rr = of.r ? of.r - 10 : ra ? Math.min(70, (feR(i) ?? 100) - 10) : A.ratio - 10, F = (sh, y, h, w = val) => irr(flows(b.pr, js0, sh, w, y, h, base));
+    const ra = b.k === 'apt', rr = of.r ? of.r - 10 : ra ? (feR(i) ?? 85) - 15 : A.ratio - 10, F = (sh, y, h, w = val) => irr(flows(b.pr, js0, sh, w, y, h, base));
     const hit = [right * (RO.said ? .05 : ra || t[15] ? .1 : .2), Math.max(right - appr * rr / 100, 0), sale * .15], rss = v => Math.sqrt(v.reduce((q, x) => q + x * x, 0)), add = rss(hit), dv = val * ve * (of['s' + u] ? 1 : 1 - sale / val), ex = rss([...hit, dv]) - add;  // 시세가 낮으면 추정 분양가도 같이 낮아지므로 차액만
     const dr = ann == null ? null : rss([...hit.map(h => F(share + h, yr, g)), F(share, yr + 3, g), F(share, yr, Math.min(g, 0)), F(share, yr, g, val - dv)].map(x => ann - (x ?? -.1)));
     low = { hit, add, share: share + add, total: total + add, ve, gain: gain - add - ex - (doneOf(share + add) - doneOf(share)) + levy - (rb ? levyOf(val - share - add - base) : 0), rr, ann: dr == null ? null : ann - dr };
@@ -903,7 +903,7 @@ function gist(i) {
   const red = x?.sig?.filter(q => q[2] === 0).length;
   const sy = stuckYears(p), late = sy != null && STUCK[+p.si] && sy > STUCK[+p.si], syt = sy != null && sy >= 1 ? ` · 이 단계 ${sy.toFixed(sy < 10 ? 1 : 0)}년째` : '';
   const dr = dropRisk(i); if (dr[1].length) L.push(['해제 위험', dr[0], dr[1].slice(0, 2).join(' · ')]);
-  const fe = FE?.z?.[i]; if (fe && +p.si < 5) L.push(['사업성', feLv(i), `${p.of?.r ? `${p.of.nw ? '보도된' : '고시'} 비례율 ${p.of.r}%` : `추정 비례율 ${fe[0] < fe[10] ? fe[0] + '%(그 이상은 안 믿고 자름)' : fe[10] + '%'}`} · 용적률 ${fe[1]}→${fe[2]}% · 세대당 대지 ${PY(fe[5])}평`]);
+  const fe = FE?.z?.[i]; if (fe && +p.si < 5) L.push(['사업성', feLv(i), `${p.of?.r ? `${p.of.nw ? '보도된' : '고시'} 비례율 ${p.of.r}%` : ''}${p.of?.r ? ' · ' : ''}84㎡ 분담금 ${fe[13] != null ? shT(fe[13]) + '(고시 기준)' : shT(fe[11]) + '(추정)'} · 용적률 ${fe[1]}→${fe[2]}% · 세대당 대지 ${PY(fe[5])}평`]);
   const un = p.c === '모아타운' ? (b?.t || []).filter(t => wfOf(t[17]) & 2048).length : 0;
   L.push(un ? ['사업 진행', 1, `안쪽 조합마다 단계가 다름 — 일부는 이미 조합설립 뒤 (매물 ${un}건이 그런 곳으로 보임)`] : SMALLG.includes(p.c) && +p.si < 2 ? ['사업 진행', 0, `조합설립 전 (서울 가로주택은 82%가 이 단계에 3년 넘게 머묾)${syt}`] : +p.si >= 3 ? ['사업 진행', late ? 1 : 2, `${p.s} 단계까지 옴`] : g ? ['사업 진행', g <= 2 ? 2 : g === 3 ? 1 : 0, `진행 가능성 ${GL[g - 1]} (${GNM[g - 1]})`] : x?.sig ? ['사업 진행', red >= 2 ? 0 : red ? 1 : 2, red ? `약한 점: ${x.sig.filter(q => q[2] === 0).map(q => q[0]).join('·')}` : '뚜렷한 약점 없음'] : ['사업 진행', null, '등급을 매길 자료가 부족']);
   { const q = L[L.length - 1]; if (!q[2].includes('년째')) { q[2] += syt; if (late) { q[2] += ' (더딘 편)'; if (q[1] === 2) q[1] = 1; } } }
@@ -1071,15 +1071,20 @@ function recoPanel() {  // 투자 추천: 진행 가능성 등급 + 초기 투�
   $('panel').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; if (el.dataset.j) { PICK[+el.dataset.i] = [+el.dataset.j]; popZ = +el.dataset.i; PTAB = 2; } fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
 }
 const feR = i => { const p = Z[i].properties; return FE?.z?.[i]?.[0] ?? (FE && ZI?.z?.[i]?.k === 'apt' && +p.si < 5 && /재건축/.test(p.t || '') && !/단독/.test(p.t) && !SMALLG.includes(p.c) ? 75 : null); };  // 쓸 비례율: 추정값, 못 냈으면 서울 재건축 중위 75% (100%로 두면 자료 없는 곳이 더 좋아 보임)
-const feLv = i => { const f = FE?.z?.[i]; return !f ? null : f[10] >= 90 ? 2 : f[10] >= 70 ? 1 : 0; };
+const feLv = i => FE?.z?.[i]?.[12] ?? null;  // 84㎡ 분담금이 새 아파트 시세의 10% 이하 좋음, 30% 이하 보통 (고시 값이 있으면 그것으로)
+const shT = v => v < 0 ? `${eok(-v)} 환급` : eok(v);
+// 오래된 아파트 이름 찾기: '자양우성1차'·'자양동 우성1단지' → 저장된 이름 '우성1'과 맞춤
+const aptK = t => String(t || '').toLowerCase().replace(/\s|아파트|제(?=\d)|[()]/g, '').replace(/(\d)(?:차|단지)/g, '$1');
+const oaN = o => { const b = o.d.replace(/(\d*가?동|동\d+가)$/, ''); return /^\d/.test(o.n) || o.n.length <= 4 && b.length > 1 && !o.n.includes(b) ? `${b} ${o.n}${/[가-힣]\d$/.test(o.n) ? '차' : ''}` : o.n; };
+const oaHit = (o, q) => { const k = aptK(q), b = o.d.replace(/(\d*가?동|동\d+가)$/, ''), n = aptK(o.n), gu = o.gu.replace(/구$/, ''); return k.length > 1 && [b + n, o.d + n, n + b, gu + n, o.gu + o.d + n, ...(o.m2 || []).map(aptK), ...(o.m2 || []).map(x => b + aptK(x))].some(x => aptK(x).includes(k)); };
 function feasHtml(i) {  // 재건축 사업성: 왜 이 비례율인지
-  const f = FE?.z?.[i], p = Z[i].properties; if (!f) return p.rb ? '<div class="note" style="margin-top:8px">사업성을 계산하지 못했습니다 (단지 경계·세대수가 자료끼리 안 맞거나 최근 거래 부족). 돈 계산에는 서울 재건축 중간값인 비례율 75%를 씁니다</div>' : '';
-  const [r, f0, f1, n, pu, la, val, sup, zn, est, raw] = f, lv = feLv(i), r1 = (k, v, t) => `<tr><td>${k}</td><td style="text-align:right"><b>${v}</b>${t ? `<div style="color:#9ca3af;font-size:10px">${t}</div>` : ''}</td></tr>`;
+  const f = FE?.z?.[i], p = Z[i].properties; if (!f) return p.rb ? '<div class="note" style="margin-top:8px">사업성을 계산하지 못했습니다 (단지 경계·세대수가 자료끼리 안 맞거나 최근 거래 부족). 돈 계산에는 서울 재건축 중간값인 환산 비례율 75%를 씁니다</div>' : '';
+  const [r, f0, f1, n, pu, la, val, sup, zn, est, raw, sh, , so] = f, lv = feLv(i), r1 = (k, v, t) => `<tr><td>${k}</td><td style="text-align:right"><b>${v}</b>${t ? `<div style="color:#9ca3af;font-size:10px">${t}</div>` : ''}</td></tr>`;
   const w = n / pu, why = [f0 >= 200 ? `지금 용적률이 ${f0}%로 높아 새로 지을 여유가 적음` : f0 <= 140 ? `지금 용적률이 ${f0}%로 낮아 여유가 큼` : '', la < 40 ? `세대당 대지가 ${PY(la)}평으로 작음` : la > 65 ? `세대당 대지가 ${PY(la)}평으로 넉넉함` : '', pu / n < 1.25 ? '늘어나는 세대가 적어 일반분양 수입이 적음' : pu / n > 1.7 ? '늘어나는 세대가 많음' : ''].filter(Boolean);
-  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:${['#fef2f2', '#fffbeb', '#f0fdf4'][lv]};border-left:4px solid ${SGC[lv]};font-size:12px"><b>재건축 사업성</b> <b style="color:${SGC[lv]}">${['나쁨', '보통', '좋음'][lv]}</b>${p.of?.r ? '' : ` · 추정 비례율 <b>${r < raw ? r + '% (계산값은 ' + raw + '%지만 고시 사례보다 높아 자름)' : raw + '%'}</b>`}
+  return `<div style="margin-top:8px;padding:6px 8px;border-radius:6px;background:${['#fef2f2', '#fffbeb', '#f0fdf4'][lv]};border-left:4px solid ${SGC[lv]};font-size:12px"><b>재건축 사업성</b> <b style="color:${SGC[lv]}">${['나쁨', '보통', '좋음'][lv]}</b> · 84㎡ 받을 때 분담금 <b>${so != null ? shT(so) : shT(sh)}</b> <span style="color:#6b7280">(${so != null ? `고시를 지금 시세로 환산. 우리 식으로는 ${shT(sh)}` : '우리 추정, 평균 크기 집 기준'})</span>
     ${why.length ? `<div style="margin-top:2px">${why.join(' · ')}</div>` : ''}<table style="width:100%;margin-top:4px">
     ${r1('용적률', `${f0}% → ${f1}%`, est & 1 ? `새 용적률은 ${zn || '용도지역'} 상한으로 가정` : '정비계획 값')}${r1('세대수', `${fmt(n)} → ${fmt(pu)}`, est & 2 ? '새 세대수는 연면적 120㎡당 1세대로 가정' : '서울시 공개 계획')}${r1('세대당 대지', `${PY(la)}평`)}${r1('세대당 종전가 (지금 시세)', eok(val))}${p.of?.old ? r1('고시의 사업비', `수입 ${jo(p.of.inc)} − 지출 ${jo(p.of.exp)}`, `종전자산 ${jo(p.of.old)} · ${(p.of.d || '').slice(0, 7)} 기준`) : ''}</table>
-    <div style="color:#6b7280;font-size:11px">비례율 = (분양 수입 − 사업비) ÷ 종전자산. 공사비 평당 960만원(2026년 하반기 서울 입찰가 수준), 조합원 분양가는 새 아파트 시세의 71%, 일반분양은 80%로 놓은 어림. 강남·서초·송파·용산은 분양가상한제를 감안해 분양 수입을 낮추고, 고시된 최고치인 86%를 넘겨 쓰지 않습니다. 고시된 재건축 51곳과 견주면 10%p 안은 15곳뿐이고 보통 20%p 넘게 어긋납니다. 고시 비례율은 조합원 분양가를 조절해 대부분 100% 근처로 맞춰지므로, 비례율보다 분담금으로 비교하세요.</div></div>`;
+    <div style="color:#6b7280;font-size:11px">추정 분담금 = (사업비 − 일반분양·임대 수입) ÷ 조합원 수. 공사비 평당 960만원, 일반분양가는 새 아파트 시세의 70%. 정비계획이 고시된 재건축 단지들의 분담금에 맞췄고, 맞추는 데 쓰지 않은 단지로 시험하면 보통 1.3억, 크면 5억 넘게 틀립니다. 돈 계산에는 이 분담금이 나오도록 환산한 비례율(${r}%)을 씁니다.${raw !== r ? ` 계산값 ${raw}%는 너무 커서 잘랐습니다.` : ''}</div></div>`;
 }
 function dropHtml(i) {  // 해제·취소 위험의 모든 이유 + 행정기관 소식 (정보몽땅 고시·공지)
   const [lv, L] = dropRisk(i), nw = (RK?.nz?.[i] || []).map(k => RK.news[k]).slice(0, 6);
@@ -1287,28 +1292,28 @@ function candPanel() {
 // ---------- 정비구역 밖 오래된 아파트: 재건축 vs 리모델링 ----------
 const OAC = ['#6b7280', '#7c3aed', '#2563eb', '#15803d'], OAL = ['둘 다 어려움', '리모델링이 나음', '재건축이 나음', '둘 다 해볼 만'];
 function oaV(o) {  // → [판정, 재건축 되나, 리모델링 되나]
-  const b = o.rb.r != null && o.rb.r >= 80 && o.rb.g > 0, m = o.rm.g > .05 * (o.pr + o.rm.sh) && !(o.st && o.st[1] === 'x' && b);
+  const b = o.rb.r != null && o.rb.g > .15 * (o.pr + o.rb.sh), m = o.rm.g > .05 * (o.pr + o.rm.sh) && !(o.st && o.st[1] === 'x' && b);
   if (o.pb) return [0, false, false];  // 땅값을 따로 내야 해서 아래 숫자로 판정하면 안 됨
   return [b && m ? 3 : b ? 2 : m ? 1 : 0, b, m];
 }
 const oaZ = o => (o.lu || []).find(x => /정비구역|재개발구역|아파트지구/.test(x));
-const oaUp = o => o.up && o.up.r >= 80 && o.up.g > 0 && !oaV(o)[1];  // 용적률 완화를 받아야 재건축이 되는 곳
+const oaUp = o => o.up && o.up.g > .15 * (o.pr + o.up.sh) && !oaV(o)[1];  // 용적률 완화를 받아야 재건축이 되는 곳
 const oaShow = v => ['oa-pt', 'oa-lb'].forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none'));
 const oaYr = (o, k) => { const x = o[k], v = k === 'rb' ? (o.u === 84 ? o.v84 : o.v59) : o.rm.v, a = o.pr + taxOf(o.pr) + x.sh; return (Math.pow(v / Math.max(a, 1), 1 / OA[k]) - 1) * 100; };
 function oaPopup(o) {
   document.querySelectorAll('.maplibregl-popup').forEach(x => x.remove());
   const [v, b, m] = oaV(o), rb = o.rb, rm = o.rm, sg = x => x < 0 ? `<span style="color:var(--ok)">${eok(-x)} 돌려받음</span>` : eok(x), gg = x => `<b style="color:var(--${x > 0 ? 'ok' : 'bad'})">${x > 0 ? '+' : '−'}${eok(Math.abs(x))}</b>`;
   const tr = (l, a, c) => `<tr><td style="color:#6b7280">${l}</td><td style="text-align:right">${a}</td><td style="text-align:right">${c}</td></tr>`, no = rb.r == null;
-  const u = o.up ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#f5f3ff;font-size:12px"><b>${o.up.t}</b> (재건축)<br>비례율 <b>${o.up.r}%</b> · 분담금 ${sg(o.up.sh)} · 차익 ${gg(o.up.g)} · ${fmt(o.hh)} → ${fmt(o.up.pu)}세대<br><span style="color:#6b7280">서울시 심의를 받아야 하고 늘어난 용적률의 절반은 공공임대로 내놓는다고 봤습니다. 확정된 값이 아닙니다.</span></div>` : '';
-  const why = [no ? `지금 용적률이 ${o.f0}%라 ${o.zn.replace('지역', '')} 상한 ${rb.far}%까지 다 올려도 세대가 거의 안 늘어 일반분양 수입이 없음` : rb.r < 80 ? `비례율 ${rb.raw}%: 용적률 ${o.f0}% → ${rb.far}%, 세대당 대지 ${PY(o.la)}평으로는 분담금이 큼` : '', rb.left ? `준공 30년까지 ${rb.left}년 남아 아직 재건축 연한 전` : '',
+  const u = o.up ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#f5f3ff;font-size:12px"><b>${o.up.t}</b> (재건축)<br>분담금 ${sg(o.up.sh)} · 차익 ${gg(o.up.g)} · ${fmt(o.hh)} → ${fmt(o.up.pu)}세대<br><span style="color:#6b7280">서울시 심의를 받아야 하고 늘어난 용적률의 절반은 공공임대로 내놓는다고 봤습니다. 확정된 값이 아닙니다.</span></div>` : '';
+  const why = [no ? `지금 용적률이 ${o.f0}%라 ${o.zn.replace('지역', '')} 상한 ${rb.far}%까지 다 올려도 세대가 거의 안 늘어 일반분양 수입이 없음` : !b ? `용적률 ${o.f0}% → ${rb.far}%, 세대당 대지 ${PY(o.la)}평으로는 분담금이 커서 이득이 작음` : '', rb.left ? `준공 30년까지 ${rb.left}년 남아 아직 재건축 연한 전` : '',
     !m && !no && b ? '리모델링은 넓어지는 만큼 공사비가 더 들어 이득이 작음' : ''].filter(Boolean);
-  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '320px' }).setLngLat([o.x, o.y]).setHTML(`<span class="badge" style="background:${OAC[v]}">${OAL[v]}</span> <b style="font-size:14px">${o.n}</b><br><span style="color:#6b7280">${o.gu} ${o.d} · ${o.by}년 · ${fmt(o.hh)}세대 · 정비사업 목록에 없음</span>
+  new maplibregl.Popup({ focusAfterOpen: false, maxWidth: '320px' }).setLngLat([o.x, o.y]).setHTML(`<span class="badge" style="background:${OAC[v]}">${OAL[v]}</span> <b style="font-size:14px">${oaN(o)}</b><br><span style="color:#6b7280">${o.gu} ${o.d} · ${o.by}년 · ${fmt(o.hh)}세대 · ${'rw'.includes(o.st?.[1] || '-') ? '리모델링 추진 (정비구역 지정 없이 하는 사업)' : '정비사업 목록에 없음'}</span>
     ${o.st ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#eff6ff;font-size:12px"><b>추진 상황</b> ${o.st[4] ? '<span style="background:#dcfce7;color:#166534;border-radius:4px;padding:0 5px">공식</span>' : '<span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:0 5px">언론</span>'} ${o.st[0]}${o.st[2] ? ` <span style="color:#9ca3af">${o.st[2]} 확인</span>` : ''} <a href="${o.st[3]}" target="_blank" rel="noopener">출처</a></div>` : '<div class="note" style="margin-top:4px">추진 여부는 확인되지 않았습니다. 구청 주택과·관리사무소에 물어보세요.</div>'}
     ${o.pb ? '<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:12px"><b>땅 주인이 국가·시·구로 나옵니다.</b> 건물만 사는 단지라면 땅값을 따로 내야 합니다. 아래 분담금과 차익에는 땅값이 빠져 있습니다.</div>' : ''}
     ${oaZ(o) ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:#fef2f2;color:#991b1b;font-size:12px"><b>토지이용계획에 '${oaZ(o)}'으로 적혀 있습니다.</b> 옛 구역이 남은 것일 수도, 지금 추진 중일 수도 있습니다. 재건축 조합설립인가 뒤 사면 현금청산될 수 있으니 구청에 먼저 확인하세요.</div>` : o.lu ? `<div class="note" style="margin-top:4px">토지이용계획: ${o.lu.join(', ')}</div>` : ''}
     <table style="width:100%;margin-top:6px;font-size:12px"><tr><td></td><td style="text-align:right"><b>재건축</b></td><td style="text-align:right"><b>리모델링</b></td></tr>
       ${tr('지금 집 (평균 전용 ' + Math.round(o.e) + '㎡)', eok(o.pr), eok(o.pr))}${tr('분담금', no ? '–' : sg(rb.sh), sg(rm.sh))}${tr('받는 집', no ? '–' : `새 전용 ${o.u}㎡`, `전용 ${rm.e}㎡쯤`)}${tr('완공 후 값', no ? '–' : eok(o.u === 84 ? o.v84 : o.v59), eok(rm.v))}${tr('차익 (세금·이자 전)', no ? '–' : gg(rb.g), gg(rm.g))}
-      ${tr('걸리는 시간', no ? '–' : `약 ${OA.rb}년`, `약 ${OA.rm}년`)}${tr('연 수익률', no ? '–' : oaYr(o, 'rb').toFixed(1) + '%', oaYr(o, 'rm').toFixed(1) + '%')}${tr('세대수', no ? '늘지 않음' : `${fmt(o.hh)} → ${fmt(rb.pu)}`, `${fmt(o.hh)} → ${fmt(o.hh + rm.m)}`)}${tr('비례율', no ? '–' : `<b>${rb.r}%</b>${rb.raw > rb.r ? ` (계산 ${rb.raw}%)` : ''}`, '–')}</table>
+      ${tr('걸리는 시간', no ? '–' : `약 ${OA.rb}년`, `약 ${OA.rm}년`)}${tr('연 수익률', no ? '–' : oaYr(o, 'rb').toFixed(1) + '%', oaYr(o, 'rm').toFixed(1) + '%')}${tr('세대수', no ? '늘지 않음' : `${fmt(o.hh)} → ${fmt(rb.pu)}`, `${fmt(o.hh)} → ${fmt(o.hh + rm.m)}`)}</table>
     ${u}${why.length ? `<div style="font-size:12px;margin-top:4px">${why.map(t => '· ' + t).join('<br>')}</div>` : ''}
     ${o.rm.f1 ? `<div style="font-size:12px;margin-top:4px">리모델링은 보도된 계획(용적률 ${o.f0}% → ${Math.round(o.rm.f1)}%, ${fmt(o.hh + o.rm.m)}세대)으로 계산했습니다.</div>` : ''}
     ${o.m2 ? `<div style="font-size:12px;margin-top:4px;color:#92400e">대장에서 나눌 수 없어 합쳐서 계산했습니다: ${o.m2.join(', ')}</div>` : ''}
@@ -1318,19 +1323,19 @@ function oaPopup(o) {
 }
 function oaPanel() {
   const g = (id, d) => $(id)?.value ?? d, gu = g('oa_g', ''), so = g('oa_s', 'b'), st = g('oa_t', ''), q = g('oa_q', ''), cap = +g('oa_c', 0), nz = t => String(t).replace(/\s/g, '').toLowerCase();
-  const v = { b: o => -(o.rb.r == null ? -99 : o.rb.raw), m: o => -oaYr(o, 'rm'), y: o => -(o.rb.r == null ? -99 : oaYr(o, 'rb')), p: o => o.pr, f: o => o.f0 }[so];
-  const L = OA.a.filter(o => (!gu || o.gu === gu) && (!cap || o.pr <= cap * 1e4) && (!q || nz(o.gu + o.d + o.n).includes(nz(q)) || (o.m2 && nz(o.m2.join('')).includes(nz(q)))) && (!st || (st === 's' ? o.st : st === 'u' ? oaUp(o) : st === 'r' ? 'rw'.includes(o.st?.[1] || '-') : st === 'n' ? 'xb'.includes(o.st?.[1] || '-') : oaV(o)[0] === +st))).sort((a, b) => v(a) - v(b));
+  const v = { b: o => o.rb.r == null ? 9e9 : o.rb.sh, m: o => -oaYr(o, 'rm'), y: o => -(o.rb.r == null ? -99 : oaYr(o, 'rb')), p: o => o.pr, f: o => o.f0 }[so];
+  const L = OA.a.filter(o => (!gu || o.gu === gu) && (!cap || o.pr <= cap * 1e4) && (!q || nz(o.gu + o.d + o.n).includes(nz(q)) || oaHit(o, q)) && (!st || (st === 's' ? o.st : st === 'u' ? oaUp(o) : st === 'r' ? 'rw'.includes(o.st?.[1] || '-') : st === 'n' ? 'xb'.includes(o.st?.[1] || '-') : oaV(o)[0] === +st))).sort((a, b) => v(a) - v(b));
   const gus = [...new Set(OA.a.map(o => o.gu))].sort(), op = (k, l, x) => `<option value="${k}" ${String(k) === String(x) ? 'selected' : ''}>${l}</option>`, S = id => `id="${id}" style="width:49%;padding:6px;margin-bottom:6px"`;
   candShow(false); oaShow(true);
   $('panel').innerHTML = `<button class="x" onclick="oaShow(false);$('panel').style.display='none'">×</button><h3>오래된 아파트 ${L.length}곳</h3>
     <div class="note" style="margin:0 0 6px">정비구역이 아닌 서울 아파트(준공 25년 이상, 150세대 이상)를 <b>재건축과 리모델링 두 가지로</b> 어림했습니다. 추진 여부가 확인된 곳은 따로 표시합니다.</div>
-    <input id="oa_q" type="search" value="${escT(q)}" placeholder="단지·동 이름" style="width:100%;padding:8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px">
+    <input id="oa_q" type="search" value="${escT(q)}" placeholder="단지·동 이름 (예: 자양우성1차)" style="width:100%;padding:8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px">
     <select ${S('oa_g')}>${op('', '전체 구', gu)}${gus.map(x => op(x, x, gu)).join('')}</select>
     <select ${S('oa_t')}>${[['', '전체'], ['s', '추진 상황 확인된 곳'], ['r', '리모델링 추진 중'], ['n', '중단·재건축으로 바꿈'], [3, OAL[3]], [2, OAL[2]], [1, OAL[1]], ['u', '용적률 완화되면 재건축 가능'], [0, OAL[0]]].map(([k, l]) => op(k, l, st)).join('')}</select>
     <select ${S('oa_c')}>${[[0, '값 상관없음'], [8, '8억 이하'], [12, '12억 이하'], [15, '15억 이하'], [20, '20억 이하'], [25, '25억 이하']].map(([k, l]) => op(k, l, cap)).join('')}</select>
-    <select ${S('oa_s')}>${[['b', '재건축 비례율 순'], ['y', '재건축 수익률 순'], ['m', '리모델링 수익률 순'], ['p', '값 낮은 순'], ['f', '용적률 낮은 순']].map(([k, l]) => op(k, l, so)).join('')}</select>
-    <div id="oa_l">${L.slice(0, 100).map(o => { const x = oaV(o)[0]; return `<div class="zi" data-i="${OA.a.indexOf(o)}"><span class="badge" style="background:${OAC[x]}">${OAL[x]}</span> <b>${o.n}</b> <span style="color:#6b7280">${o.gu} ${o.d}</span><br>
-      <span style="font-size:12px">재건축 ${o.rb.r == null ? '세대가 안 늘어 어려움' : `비례율 ${o.rb.r}% · 분담금 ${o.rb.sh < 0 ? '환급' : eok(o.rb.sh)}`} / 리모델링 ${o.rm.sh < 1000 ? '분담금 거의 없음' : `분담금 ${eok(o.rm.sh)}`}</span><br><span style="color:#6b7280;font-size:11px">평균 ${eok(o.pr)} · ${o.by}년 · ${fmt(o.hh)}세대 · 용적률 ${o.f0}%${o.pb ? ' · <b style="color:#b91c1c">땅은 공공 소유</b>' : ''}${oaZ(o) ? ' · <b style="color:#b91c1c">정비구역 표시 있음</b>' : ''}${oaUp(o) ? ` · <b style="color:#6d28d9">완화되면 비례율 ${o.up.r}%</b>` : ''}${o.st ? ` · <b style="color:#1d4ed8">${o.st[0]}</b>` : ''}</span></div>`; }).join('') || '<div class="note">맞는 단지가 없습니다. 정비구역에 든 단지는 정비사업 목록에 있고, 임대 단지와 최근 거래가 없는 단지, 대장의 용적률이 이상한 단지는 뺐습니다.</div>'}</div>
+    <select ${S('oa_s')}>${[['b', '재건축 분담금 적은 순'], ['y', '재건축 수익률 순'], ['m', '리모델링 수익률 순'], ['p', '값 낮은 순'], ['f', '용적률 낮은 순']].map(([k, l]) => op(k, l, so)).join('')}</select>
+    <div id="oa_l">${L.slice(0, 100).map(o => { const x = oaV(o)[0]; return `<div class="zi" data-i="${OA.a.indexOf(o)}"><span class="badge" style="background:${OAC[x]}">${OAL[x]}</span> <b>${oaN(o)}</b> <span style="color:#6b7280">${o.gu} ${o.d}</span><br>
+      <span style="font-size:12px">재건축 ${o.rb.r == null ? '세대가 안 늘어 어려움' : `분담금 ${o.rb.sh < 0 ? '환급' : eok(o.rb.sh)}`} / 리모델링 ${o.rm.sh < 1000 ? '분담금 거의 없음' : `분담금 ${eok(o.rm.sh)}`}</span><br><span style="color:#6b7280;font-size:11px">평균 ${eok(o.pr)} · ${o.by}년 · ${fmt(o.hh)}세대 · 용적률 ${o.f0}%${o.pb ? ' · <b style="color:#b91c1c">땅은 공공 소유</b>' : ''}${oaZ(o) ? ' · <b style="color:#b91c1c">정비구역 표시 있음</b>' : ''}${oaUp(o) ? ` · <b style="color:#6d28d9">완화되면 분담금 ${shT(o.up.sh)}</b>` : ''}${o.st ? ` · <b style="color:#1d4ed8">${o.st[0]}</b>` : ''}</span></div>`; }).join('') || '<div class="note">맞는 단지가 없습니다. 정비구역에 든 단지는 정비사업 목록에 있고, 임대 단지와 최근 거래가 없는 단지, 대장의 용적률이 이상한 단지는 뺐습니다.</div>'}</div>
     ${L.length > 100 ? '<div class="note">앞 100곳만 표시</div>' : ''}`;
   closePop(); $('panel').style.display = 'block';
   ['oa_g', 'oa_s', 'oa_t', 'oa_c', 'oa_q'].forEach(id => $(id).onchange = oaPanel);
@@ -1353,7 +1358,7 @@ function changePanel() {  // 지난 배포와 비교해 바뀐 구역
 }
 function findPanel() {  // 구역 이름·동·구로 찾기
   closePop();
-  $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>구역 찾기</h3><input id="f_q" type="search" placeholder="구역·동 이름 또는 네이버 매물 링크" style="width:100%;padding:10px;font-size:16px;border:1px solid var(--line);border-radius:8px"><div id="f_r"></div>`;
+  $('panel').innerHTML = `<button class="x" onclick="$('panel').style.display='none'">×</button><h3>구역·아파트 찾기</h3><input id="f_q" type="search" placeholder="구역·아파트·동 이름 또는 네이버 매물 링크" style="width:100%;padding:10px;font-size:16px;border:1px solid var(--line);border-radius:8px"><div id="f_r"></div>`;
   $('panel').style.display = 'block';
   const nz = t => String(t || '').replace(/\s/g, '').toLowerCase(), show = () => {
     const q = nz($('f_q').value); if (!q) return $('f_r').innerHTML = '<div class="note">이름을 다 쓰지 않아도 됩니다. 네이버 부동산 매물 링크를 붙여 넣으면 그 매물의 계산을 엽니다.</div>';
@@ -1363,8 +1368,10 @@ function findPanel() {  // 구역 이름·동·구로 찾기
       $('f_r').innerHTML = RH.map(([i, l]) => `<div class="zi" onclick="fly(Z[${i}].geometry.coordinates);popZ=${i};PTAB=1;zonePopup(Z[${i}]);if(innerWidth<=640)$('panel').style.display='none'"><b>${eok(l[4])}</b> ${l[0]} 전용 ${l[1]}㎡${wfTags(rawL(l))}<br><span style="font-size:12px;color:var(--muted)">${Z[i].properties.gu || ''} ${Z[i].properties.n}${outZ(l) ? ' · 추정 경계 바로 밖' : ''} · ${Z[i].properties.c === '모아타운' ? '견줄 거래가 없어 돈 계산은 못 함' : '돈 계산은 못 함'}</span></div>`).join('') || H.map(([i, j]) => { const l = ZI.z[i].t[j][17]; return `<div class="zi" onclick="PICK[${i}]=[${j}];fly(Z[${i}].geometry.coordinates);popZ=${i};PTAB=2;zonePopup(Z[${i}]);if(innerWidth<=640)$('panel').style.display='none'"><b>${eok(l[4])}</b> ${l[0]} 전용 ${l[1]}㎡${wfTags(l)}<br><span style="font-size:12px;color:var(--muted)">${Z[i].properties.gu || ''} ${Z[i].properties.n}${outZ(l) ? ' · 추정 경계 바로 밖' : ''}</span></div>`; }).join('') || `<div class="note" style="font-size:13px">${LS ? '지도에 없는 매물입니다. <b>정비구역 밖 집이거나</b>, 봇이 모으지 않는 동이거나, 같은 집의 더 싼 매물만 남긴 경우입니다. 중개사가 재개발 구역이라고 하면 정확한 지번과 구역 이름을 물어보세요.' : '매물을 보려면 먼저 "내 매물"에서 열쇠를 넣어 주세요.'}</div>`; return; }
     const L = Z.map((f, i) => ({ i, p: f.properties, k: nz(f.properties.n).startsWith(q) || nz(f.properties.al).startsWith(q) ? 0 : nz(f.properties.n).includes(q) ? 1 : nz(f.properties.gu + f.properties.a).includes(q) ? 2 : 9 })).filter(x => x.k < 9).sort((a, b) => a.k - b.k || (ZI?.z?.[b.i]?.ls || 0) - (ZI?.z?.[a.i]?.ls || 0));
     const cc = q.length < 2 ? [] : (RK?.cancel || []).filter(c => nz(c.n + c.a + c.gu).includes(q));
-    $('f_r').innerHTML = cc.map(c => `<div class="note" style="color:var(--bad)">취소된 후보지: <b>${c.n}</b> (${c.gu} · ${c.k}${c.cx ? ' · ' + ymd(c.cx) + ' 취소' : ''})${c.note ? ' ' + c.note : ''}</div>`).join('') + (L.slice(0, 40).map(x => `<div class="zi" data-i="${x.i}"><b>${x.p.n}</b>${x.p.al ? ` (${x.p.al})` : ''} <span style="color:${scol(+x.p.si)}">${x.p.s || ''}</span><br><span style="font-size:12px;color:var(--muted)">${[x.p.gu, x.p.c || x.p.t, ZI?.z?.[x.i]?.ls ? `매물 ${ZI.z[x.i].ls}건` : ''].filter(Boolean).join(' · ')}</span></div>`).join('') || '<div class="note">맞는 구역이 없습니다. 서울(성남 일부) 정비사업만 있습니다.</div>') + (L.length > 40 ? `<div class="note">${L.length}곳 중 앞 40곳</div>` : '');
-    $('f_r').querySelectorAll('.zi').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+    const O = OA ? OA.a.filter(o => oaHit(o, $('f_q').value)).slice(0, 20) : [];
+    $('f_r').innerHTML = cc.map(c => `<div class="note" style="color:var(--bad)">취소된 후보지: <b>${c.n}</b> (${c.gu} · ${c.k}${c.cx ? ' · ' + ymd(c.cx) + ' 취소' : ''})${c.note ? ' ' + c.note : ''}</div>`).join('') + (L.slice(0, 40).map(x => `<div class="zi" data-i="${x.i}"><b>${x.p.n}</b>${x.p.al ? ` (${x.p.al})` : ''} <span style="color:${scol(+x.p.si)}">${x.p.s || ''}</span><br><span style="font-size:12px;color:var(--muted)">${[x.p.gu, x.p.c || x.p.t, ZI?.z?.[x.i]?.ls ? `매물 ${ZI.z[x.i].ls}건` : ''].filter(Boolean).join(' · ')}</span></div>`).join('') || (O.length ? '' : '<div class="note">맞는 구역이나 단지가 없습니다. 서울(성남 일부) 정비사업과 서울의 준공 25년 넘은 150세대 이상 아파트만 있습니다.</div>')) + (L.length > 40 ? `<div class="note">${L.length}곳 중 앞 40곳</div>` : '') + (O.length ? `<div class="note" style="margin-top:8px">정비구역이 아닌 오래된 아파트 (재건축·리모델링 계산)</div>` + O.map(o => `<div class="zi" data-o="${OA.a.indexOf(o)}"><b>${oaN(o)}</b> <span style="color:#6b7280">${o.gu} ${o.d}</span><br><span style="font-size:12px;color:var(--muted)">${o.by}년 · ${fmt(o.hh)}세대${o.st ? ` · <span style="color:#1d4ed8">${o.st[0]}</span>` : ''}</span></div>`).join('') : '');
+    $('f_r').querySelectorAll('[data-o]').forEach(el => el.onclick = () => { const o = OA.a[+el.dataset.o]; oaShow(true); fly([o.x, o.y]); oaPopup(o); if (innerWidth <= 640) $('panel').style.display = 'none'; });
+    $('f_r').querySelectorAll('[data-i]').forEach(el => el.onclick = () => { const x = Z[+el.dataset.i]; fly(x.geometry.coordinates); zonePopup(x); if (innerWidth <= 640) $('panel').style.display = 'none'; });
   };
   $('f_q').oninput = show; show(); $('f_q').focus();
 }

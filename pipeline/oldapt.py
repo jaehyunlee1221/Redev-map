@@ -13,11 +13,12 @@ from shapely import STRtree
 from .common import OUT, RAW, SEED, rd
 from . import gosi, hsrgst
 from .metrics import num, pnu_of
-from .rebuild import FAR, RENT, unit, GEN, CAPPED, CAP_K, CEIL, CAP_MAX, dongs, feas
+from .rebuild import FAR, RENT, unit, CAPPED, CAP_K, CEIL, dongs, share
 
 AGE, MIN_HH, RM_AGE, RB_AGE = 25, 150, 15, 30
 RM_K, EL = .87, .65          # 리모델링 단지 값 ÷ 새 아파트 (아래 check에서 확인), 평형 탄력성 (잠실더샵루벤 84→107㎡: 21.2→24.6억)
 RM_COST, RM_UNDER, RM_ETC, NET = 270, 1.6, 1.05, .72  # 총연면적 배율: 인허가대장에 허가 난 리모델링 10곳이 예전 가정(1.35)보다 7~25%(중위 18%) 컸음. 이 값으로 공사비를 내면 2026년 계약 3건(이수신동아4 5,264억·문래현대5차 1,709억·마포한강삼성 2,810억)의 1.06·1.05·0.90배. 기타 비용 1.05: 실제 연면적을 넣고 청담건영 5.7억·이촌현대 3~6억에 맞춤(예전 1.2는 작게 잡은 연면적을 메우던 값)
+RM_GEN = .8                 # 일반분양가 ÷ 새 아파트 시세
 RM_CAP = .5                  # 일반분양 수입은 사업비의 절반까지만: 더샵둔촌포레 45%, 이촌현대(이촌르엘) 약 51%
 YR_RB, YR_RM = 18, 10        # 아직 시작 안 한 단지의 완공까지 햇수 (재건축: 안전진단·구역지정부터, 리모델링: 조합설립부터)
 GROW = ((250, 1.50, .15), (300, 1.50, .14), (9999, 1.40, .09))  # 지금 용적률 → (연면적 배율, 늘리는 세대 비율). 배율: 자양우성1차 225→350%(1.56), 문래현대5차 291→456%(1.57), 더샵둔촌포레 174→243%(1.40). 세대: 목동한신청구 +15%, 목동우성2차 +14%, 이촌강촌 +11%, 청담건영·목동우성 +9%
@@ -34,7 +35,7 @@ def remodel(ba, f0, n, e, v84, k=1, cost=None, f1=None, n1=None, gfa=None):
     e2 = min((area - m * w) * NET / n, e * (1.4 if e < 85 else 1.3))  # 법 상한: 전용 85㎡ 미만 40%, 이상 30%
     ppm = v84 / 112
     total = (gfa or area * RM_UNDER) * (cost or RM_COST) * RM_ETC
-    sale = min(m * w * min(ppm * GEN * k, CEIL if k < 1 else 9e9), total * RM_CAP)
+    sale = min(m * w * min(ppm * RM_GEN * k, CEIL if k < 1 else 9e9), total * RM_CAP)
     share = (total - sale) / n
     return share, e2, v84 * RM_K * (e2 / 84) ** EL, m
 
@@ -204,17 +205,16 @@ def run(al, newval):
             if len(nn := sorted({t['n'] for t in T})) > 1: o['m2'] = nn[:6]  # 한 지번이라 합쳐서 계산한 단지들
             if val / u > 2 * ppm: o['w'] = 1  # 주변 새 아파트가 유난히 비싼 곳(성수 등): 이 단지에 그대로 통할지 불확실
             # 재건축
-            raw = feas(ba, far, f0, n, max(pu, 1), round(pu * RENT), v59, v84, ppm, k)[0] if pu > n * 1.02 else -999
-            r = min(max(raw, 0), CAP_MAX if cap else 100)
-            sale = min(val * .71 * (1.1 if u == 84 else 1), CEIL * (112 if u == 84 else 79) if cap else 9e9)
-            sh = sale - price * r / 100
-            o['rb'] = dict(r=round(r), raw=round(raw), far=far, pu=pu, sh=round(sh / 100) * 100, g=round((val - price - sh) / 100) * 100, left=max(0, y + RB_AGE - Y)) if raw > -999 else dict(r=None, far=far, pu=pu, left=max(0, y + RB_AGE - Y))
+            sup = 112 if u == 84 else 79; f_sh = lambda A, F, p_, r_: share(A, F, n, p_, r_, v59, v84, k, supply=sup); sale = val * .71 * (1.1 if u == 84 else 1)
+            eq = lambda s_: round(min(max((sale - s_) / price * 100, -99), 199))  # 환산 비례율: 분담금 = 분양가(시세의 71~78%) − 지금 값 × 비례율
+            if pu > n * 1.02: sh = f_sh(ba, far, pu, round(pu * RENT)); o['rb'] = dict(r=eq(sh), raw=eq(sh), far=far, pu=pu, sh=round(sh / 100) * 100, g=round((val - price - sh) / 100) * 100, left=max(0, y + RB_AGE - Y))
+            else: o['rb'] = dict(r=None, far=far, pu=pu, left=max(0, y + RB_AGE - Y))
             sd = min((math.hypot((t['x'] - c.x) * mx, (t['y'] - c.y) * my) for t in ST), default=9e9); up = eased(zn, f0, sd)
             if up and up[0] > far:
                 p2 = round(ba * up[0] / 100 / unit(ba / n) * (.9 if up[0] == 400 else 1)); b2 = ba * (.9 if up[0] == 400 else 1)  # 종상향은 땅 10% 공공기여
                 if p2 > n * 1.02:
-                    w2 = feas(b2, up[0], f0 * ba / b2, n, p2, round(p2 * up[1]), v59, v84, ppm, k)[0]; r2 = min(max(w2, 0), CAP_MAX if cap else 100); s2 = sale - price * r2 / 100
-                    o['up'] = dict(far=up[0], t=up[2], r=round(r2), pu=p2, sh=round(s2 / 100) * 100, g=round((val - price - s2) / 100) * 100)
+                    s2 = f_sh(b2, up[0], p2, round(p2 * up[1]))
+                    o['up'] = dict(far=up[0], t=up[2], r=eq(s2), pu=p2, sh=round(s2 / 100) * 100, g=round((val - price - s2) / 100) * 100)
             # 리모델링
             s2, e2, v2, m = remodel(ba, f0, n, e, v84, k, f1=(st or {}).get('f1'), n1=(st or {}).get('n1'), gfa=pm[5] if pm and pm[5] < ta * 3 else None)
             o['rm'] = dict(sh=round(s2 / 100) * 100, e=round(e2), v=round(v2 / 100) * 100, g=round((v2 - price - s2) / 100) * 100, m=m)
