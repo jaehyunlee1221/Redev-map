@@ -135,7 +135,7 @@ def main():
             if zt is not None:
                 for q in zt.query(g.representative_point(), predicate='intersects'): a['z'][zs[q][1]] += m
     out, skip, bad = {}, defaultdict(int), []
-    hgn = 0
+    hgn, kos = 0, {}  # kos {구역: 고시의 세대당 종전가(지금 시세로 환산) ÷ 우리 종전가}
     for i in R:
         p, a, v, b = Z[i], A.get(i), V.get(str(i)), I.get(str(i))
         if not a or not v or not v.get('v84') or not v.get('v59') or not b or b.get('k') != 'apt' or not b.get('ex'): skip['시세·거래 없음'] += 1; continue
@@ -149,13 +149,17 @@ def main():
         f0 = a['far'] / ba * 100
         real = p.get('hg') and p.get('pf') and p['hg'] / (ba * far / 100); under = min(max(real, 1.2), 1.95) if real and 1 < real < 2.3 else UNDER; hgn += under != UNDER  # 인허가대장에 승인된 총연면적이 있으면 그것으로
         r, val, sup = feas(ba, far, f0, n, pu, pr, v['v59'], v['v84'], b['pr'] / b['ex'], CAP_K if p.get('gu') in CAPPED else 1, under=under)
+        o = p.get('of') or {}
+        if o.get('old') and o.get('r') and val: kos[str(i)] = round(min(max(o['old'] * 1e4 / n * b.get('ofk', 1) / val, .5), 1.1), 3)
         out[str(i)] = [round(min(max(r, 30), CAP_MAX if p.get('gu') in CAPPED else 100)), round(f0), round(far), n, pu, round(ba / n, 1), round(val / 100) * 100, round(sup), zn, int(not p.get('pf')) + 2 * int(not (p.get('pu') or p.get('bh'))), round(r)]
-    (OUT / 'zfeas.json').write_text(json.dumps(dict(z=out), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    (OUT / 'zfeas.json').write_text(json.dumps(dict(z=out, o=kos), ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
+    if kos: print(f'  고시 종전가 ÷ 지금 시세 {len(kos)}곳 중위 {statistics.median(kos.values()):.2f}: {sorted((v, Z[int(k)]["n"][:10]) for k, v in kos.items())[:6]}', flush=True)
     rs = sorted(x[10] for x in out.values()); pre = [(x[10], Z[int(i)]['n']) for i, x in out.items() if Z[int(i)].get('si', -1) < 0]
     print(f'  승인된 연면적으로 공사비를 계산한 곳 {hgn}', flush=True)
     print(f"재건축 사업성 {len(out)}/{len(R)}곳 (못 한 까닭 {dict(skip)}) · 비례율 추정 중위 {rs[len(rs) // 2] if rs else None}", flush=True)
     print('  지정 전인데 못 한 곳:', bad, flush=True)
-    print('  고시와 견줌:', [(Z[int(i)]['n'][:10], Z[int(i)]['of']['r'], x[10]) for i, x in out.items() if (Z[int(i)].get('of') or {}).get('r')], flush=True)
+    G = [(x[10] - Z[int(i)]['of']['r'], Z[int(i)]['n'][:10], Z[int(i)]['of']['r'], x[10]) for i, x in out.items() if (Z[int(i)].get('of') or {}).get('r')]
+    if G: print(f'  고시와 견줌 {len(G)}곳: 차이 중위 {statistics.median(g[0] for g in G):.0f}%p, 크기 중위 {statistics.median(abs(g[0]) for g in G):.0f}%p, 10%p 안 {sum(abs(g[0]) <= 10 for g in G)}곳', flush=True)
     print(f'  지정 전 {len(pre)}곳 높은 순: {sorted(pre, reverse=True)[:12]} … 낮은 순: {sorted(pre)[:12]}', flush=True)
 
 

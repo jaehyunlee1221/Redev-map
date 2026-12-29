@@ -66,6 +66,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: python -m pipeline.gosi 2>&1 | tee gosi.log; exit ${PIPESTATUS[0]}
+      - name: notice                        # 정비계획 고시문 원문의 추정 비례율·분양가 (매주 새 고시만)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: python -m pipeline.notice 2>&1 | tee notice.log; exit ${PIPESTATUS[0]}
       - name: hsrgst                        # 서울시 주택인허가 기본개요 14만 건 → 큰 공사만 (매주, 1분쯤)
         continue-on-error: true
         timeout-minutes: 15
@@ -150,7 +154,7 @@ jobs:
         run: |
           python - <<'EOF'
           import pathlib
-          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'cleanup', 'gosi', 'hsrgst', 'own', 'rebuild', 'risk', 'changes', 'check'):
+          for n in ('fetch', 'market', 'build', 'redev', 'released', 'features', 'score', 'value', 'price', 'invest', 'discover', 'special', 'cleanup', 'gosi', 'hsrgst', 'notice', 'own', 'rebuild', 'risk', 'changes', 'check'):
               p = pathlib.Path(f'{n}.log')
               if p.exists():
                   t = p.read_text(errors='replace')[-3000:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')

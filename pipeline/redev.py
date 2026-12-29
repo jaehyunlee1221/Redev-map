@@ -396,6 +396,8 @@ def add_notices(feats, loc=None):
             if n.get('ar'): p['ba'] = n['ar']  # 고시 면적이 사업 현황 자료보다 정확함
         hit.append(f"{n['m'].split('|')[0]}→{[p['n'] for p in c]}")
     print('고시문 사업성 추정 연결:', hit, flush=True)
+    from .notice import attach
+    attach(feats)
 
 
 def sane(a, pr):
