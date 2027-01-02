@@ -358,7 +358,8 @@ def main():
 
 # 지도 기본 가정과 같게. 정비계획 고시문(data/notices.json)의 종전자산 추정 방식:
 #   토지 = 공시지가 × 보정률(2.0~2.4) + 건물 / 빌라 = 공동주택 공시가격 × 보정률(1.65~2.5) / 재건축 아파트 = 시세 (공시가격이면 × 1.46)
-LAND, KH, KHA, RATIO, MEM, MEMA, BLD = 2.1, 1.8, 1.46, 100, 60, 71, 220  # MEM·MEMA: 조합원분양가/주변 신축 시세 % (재개발·재건축)
+LAND, KH, KHA, RATIO, MEMA, BLD = 2.1, 1.8, 1.46, 100, 71, 220  # MEMA: 재건축 조합원분양가/주변 신축 시세 %
+SALE = {59: (31900, .385), 84: (47000, .391)}  # 재개발 조합원 분양가 = 고정값 + 시세 × 기울기 (고시 46곳, 지도의 MS와 같게)
 
 
 def stage_k(p):
@@ -417,14 +418,15 @@ def flows(pr, js, share, val, yr, g=0):
 def calc(b, v, u=84):
     """지도(site/index.html invest())와 같은 계산 — 로그 점검용
     권리가액 = appraise() × 비례율(고시된 추정비례율 우선)
-    조합원분양가 = 고시된 값, 없으면 같은 평형 주변 신축 시세 × MEM / 총투자금 = 프리미엄 + 조합원분양가 + 취득세 / 안전마진 = 신축 시세 − 총투자금"""
+    조합원분양가 = 고시된 값, 없으면 같은 평형 주변 신축 시세 로 어림 / 총투자금 = 프리미엄 + 조합원분양가 + 취득세 / 안전마진 = 신축 시세 − 총투자금"""
     a = appraise(b) if b.get('pr') and v else None
     if a is None: return None
     of = b.get('of') or {}
     right = a * of.get('r', RATIO) / 100
     if b['k'] == 'villa' and not b.get('at'): right = min(right, b['pr'])
     val = v.get(f'v{u}') or v['v84']
-    sale = of.get(f's{u}') or val / v.get('sm', 1) * (MEMA if b['k'] == 'apt' else MEM) / 100 * (1.1 if u == 84 else 1)
+    nv = val / v.get('sm', 1); c, k = SALE[u]
+    sale = of.get(f's{u}') or (nv * MEMA / 100 * (1.1 if u == 84 else 1) if b['k'] == 'apt' else min(c + nv * k, nv * .95))
     total = b['pr'] - right + sale + tax(b['pr'])
     yr = max(b.get('yr') or 5, 1)
     return dict(prem=b['pr'] - right, right=right, init=b['pr'] - b['js'] if b.get('js') else None, total=total,
