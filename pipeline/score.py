@@ -16,6 +16,7 @@ FEATS = ['old_ratio', 'age_mean', 'bldg_per_ha', 'hh_per_ha', 'units_ref_per_ha'
          'lt_apt', 'lt_house', 'lt_nbhd', 'lt_comm', 'has_relig', 'has_school']
 # 현재 소유정보(소유자 수·법인·국공유 비율)는 뺌: 사업이 진행되면 조합·신탁사(법인)가 땅을 사들여 바뀜 → 지정 당시 건물로 추정한 소유 단위(units_ref_per_ha)
 TYPES = ('주택정비형', '재건축')
+SLOPE = {'주택정비형': .5, '재건축': 1.0}  # 점수 1점이 실제 해제 승산을 바꾸는 정도. 구를 통째로 빼고 잰 기울기(재개발 .60, 재건축 1.41)를 표본이 작아 낮춰 씀
 STAGE = {'구역지정': 0, '추진위': 1, '조합설립': 2, '건축심의': 3, '사업시행': 4, '관리처분': 5, '이주': 6, '착공': 7, '준공': 8}
 pct = lambda v: f'{v:.0%}'
 LABEL = {  # 변수 → (이름, 값 표시)
@@ -117,14 +118,15 @@ def main():
     auc, sd, by = cv_auc(tr, cols)
     score, contrib = fit(tr[cols].astype(float), tr.y.values.astype(int))
     Xa = a[cols].astype(float)
-    rank = score(Xa).groupby(a.ty).rank(pct=True)  # 재개발은 재개발끼리, 재건축은 재건축끼리 (섞으면 재건축이 상위를 다 차지)
+    sa = score(Xa); odd = -(sa - sa.groupby(a.ty).transform('mean')) * a.ty.map(SLOPE); odd = odd.clip(-1.2, 1.2)  # 같은 유형 평균보다 성공 쪽으로 얼마나 기우나 (log-odds). 지도의 성공 확률에 더함
+    rank = sa.groupby(a.ty).rank(pct=True)  # 재개발은 재개발끼리, 재건축은 재건축끼리 (섞으면 재건축이 상위를 다 차지)
     raw = contrib(Xa)
     c = raw - raw.groupby(a.ty).transform('mean')  # 상대 등급이므로 사유도 '같은 유형 초기 구역 평균과 비교해' 무엇이 등급을 올리고 내렸는지
     why = lambda v, r: [f'{LABEL[j][0]} {LABEL[j][1](r[j])}' for j in v.index][:3]
     out = {}
     for k, r in a.iterrows():
         s = c.loc[k].where(r[cols].notna()).dropna().sort_values()
-        out[str(int(r.id))] = dict(g=min(int(rank[k] * 5) + 1, 5), p=round(float(rank[k]), 3), up=why(s[s > 0.05][::-1], r), dn=why(s[s < -0.05], r))
+        out[str(int(r.id))] = dict(g=min(int(rank[k] * 5) + 1, 5), p=round(float(rank[k]), 3), o=round(float(odd[k]), 2), up=why(s[s > 0.05][::-1], r), dn=why(s[s < -0.05], r))
     cd, cand = d[d.kind == 'cand'], {}  # 구역 밖 요건 충족 블록: 지금 초기 재개발 구역들 사이에 놓으면 몇 번째인지
     re_ = a.ty == '주택정비형'
     if len(cd) and re_.any():
